@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>CardLink · 展会人脉</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">📇 CardLink</div>
+    <div id="event-pill" class="pill" title="点击切换当前展会"></div>
+    <div id="net" class="net"></div>
+  </header>
+
+  <main id="view"></main>
+
+  <nav class="tabbar">
+    <a href="#capture" data-tab="capture"><span>📷</span>采集</a>
+    <a href="#contacts" data-tab="contacts"><span>👥</span>联系人</a>
+    <a href="#tasks" data-tab="tasks"><span>✅</span>跟进</a>
+    <a href="#insights" data-tab="insights"><span>📊</span>分析</a>
+    <a href="#settings" data-tab="settings"><span>⚙️</span>设置</a>
+  </nav>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <button class="modal-x" aria-label="关闭">×</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
