@@ -1,1 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#0b1020"/><rect x="86" y="150" width="340" height="212" rx="28" fill="#6c8cff"/><circle cx="170" cy="240" r="36" fill="#fff"/><rect x="226" y="216" width="150" height="20" rx="10" fill="#fff"/><rect x="226" y="252" width="110" height="16" rx="8" fill="#dbe3ff"/><rect x="130" y="300" width="246" height="16" rx="8" fill="#ffb648"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="expoGrad" x1="12" y1="12" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00d2ff"/>
+      <stop offset="48%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#5b21b6"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="28" width="76" height="58" rx="11" stroke="url(#expoGrad)" stroke-width="6.5"/>
+  <path d="M36 28 L52 14 H84 L68 28" stroke="url(#expoGrad)" stroke-width="6.5" stroke-linejoin="round"/>
+  <path d="M36 86 L52 100 H84 L68 86" stroke="url(#expoGrad)" stroke-width="6.5" stroke-linejoin="round"/>
+  <path d="M16 74 L38 56 L58 56 L74 64 L100 36" stroke="url(#expoGrad)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="16" cy="74" r="6" fill="#f7f9fc" stroke="url(#expoGrad)" stroke-width="5"/>
+  <circle cx="38" cy="56" r="6" fill="#f7f9fc" stroke="url(#expoGrad)" stroke-width="5"/>
+  <circle cx="58" cy="56" r="6" fill="#f7f9fc" stroke="url(#expoGrad)" stroke-width="5"/>
+  <circle cx="74" cy="64" r="6" fill="#f7f9fc" stroke="url(#expoGrad)" stroke-width="5"/>
+  <circle cx="100" cy="36" r="6" fill="#f7f9fc" stroke="url(#expoGrad)" stroke-width="5"/>
+</svg>

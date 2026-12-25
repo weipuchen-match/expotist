@@ -1,6 +1,6 @@
 // 离线缓存：展馆网络差时 App 仍可打开并采集（AI 处理会在恢复网络后自动进行）
-const CACHE = 'cardlink-v1';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'expotist-v2';
+const SHELL = ['./', './index.html', './styles.css', './i18n.js', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
