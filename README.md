@@ -37,3 +37,8 @@ node serve.js
 - API Key 保存在浏览器端，只适合个人使用；团队版需要加后端代理来保管 Key。
 - 目前没有云同步，换手机需要先导出备份再导入；下一步可以接 Supabase 或 Firebase。
 - 可扩展：CRM 同步（HubSpot / Salesforce）、展会胸牌 QR 扫描、团队共享人脉、日历集成。
+
+## 手機 ⇄ 電腦雲端同步
+請依 SYNC_SETUP.md 連接免費的 Supabase（約 5 分鐘）。未設定時，資料只存在各裝置的瀏覽器中。
+
+每次更新部署時，把 index.html 和 sw.js 裡的 ?v=3 版本號加 1，手機才會載入新版。

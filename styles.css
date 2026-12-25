@@ -166,6 +166,9 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-
 .match { padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 14px; line-height: 2; }
 .match:last-child { border: none; }
 .ai-box { border-color: rgba(37,99,235,.35); background: linear-gradient(180deg, rgba(37,99,235,.04), var(--card)); }
+.sync-card { border-color: rgba(0,180,255,.4); background: linear-gradient(180deg, rgba(0,180,255,.06), var(--card)); }
+.sync-card .alert { margin: 8px 0; }
+.gexport-card { border-color: rgba(16,185,129,.35); background: linear-gradient(180deg, rgba(16,185,129,.05), var(--card)); }
 #ask-out:not(:empty) { margin-top: 12px; padding: 12px; background: var(--bg); border-radius: 10px; font-size: 14px; }
 .md h4 { margin: 10px 0 4px; font-size: 14px; }
 

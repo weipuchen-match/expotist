@@ -1,0 +1,54 @@
+-- =========================================================
+-- expotist 雲端同步：Supabase 資料庫初始化
+-- 使用方式：Supabase 後台 → SQL Editor → New query → 貼上全部 → Run
+-- =========================================================
+
+-- 1) 資料表：每筆聯絡人 / 待辦 / 偏好設定為一列
+create table if not exists public.records (
+  user_id    uuid        not null default auth.uid() references auth.users on delete cascade,
+  id         text        not null,
+  kind       text        not null,              -- contact | task | prefs
+  data       jsonb,
+  deleted    boolean     not null default false,
+  updated_at timestamptz not null,
+  server_at  timestamptz not null default clock_timestamp(),
+  primary key (user_id, id)
+);
+create index if not exists records_user_server_idx on public.records (user_id, server_at);
+
+-- server_at 由伺服器維護，用來做增量同步
+create or replace function public.records_touch() returns trigger
+language plpgsql as $$
+begin
+  new.server_at := clock_timestamp();
+  return new;
+end $$;
+drop trigger if exists records_touch on public.records;
+create trigger records_touch before insert or update on public.records
+for each row execute function public.records_touch();
+
+-- 2) 資料列安全性：每個人只能讀寫自己的資料
+alter table public.records enable row level security;
+drop policy if exists "records_own" on public.records;
+create policy "records_own" on public.records
+  for all to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- 3) 照片 / 錄音儲存空間（私有）
+insert into storage.buckets (id, name, public)
+values ('media', 'media', false)
+on conflict (id) do nothing;
+
+drop policy if exists "media_select_own" on storage.objects;
+drop policy if exists "media_insert_own" on storage.objects;
+drop policy if exists "media_update_own" on storage.objects;
+drop policy if exists "media_delete_own" on storage.objects;
+create policy "media_select_own" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "media_insert_own" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "media_update_own" on storage.objects for update to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "media_delete_own" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
