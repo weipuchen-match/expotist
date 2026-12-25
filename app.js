@@ -32,6 +32,9 @@ const settings = Object.assign(
 if (settings.model === 'gemini-2.5-flash') settings.model = 'gemini-flash-latest';
 if (!I18N[settings.uiLang]) settings.uiLang = 'zh-TW';
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+const DEVICE_ID = localStorage.getItem('expotist.device') || (() => { const d = uid(); localStorage.setItem('expotist.device', d); return d; })();
+// 會跨裝置同步的偏好（我的背景、模型、目前展會）
+function savePrefs() { settings.prefsAt = new Date().toISOString(); saveSettings(); Sync.mark('prefs', 'prefs'); }
 
 const dict = () => I18N[settings.uiLang] || I18N['zh-TW'];
 function t(k, vars) {
@@ -120,30 +123,38 @@ async function saveContact(c) {
   const i = S.contacts.findIndex(x => x.id === c.id);
   if (i < 0) S.contacts.unshift(c); else S.contacts[i] = c;
   await DB.put('contacts', c);
+  Sync.mark('contact', c.id);
 }
 async function saveTask(tObj) {
+  tObj.updatedAt = new Date().toISOString();
   const i = S.tasks.findIndex(x => x.id === tObj.id);
   if (i < 0) S.tasks.push(tObj); else S.tasks[i] = tObj;
   await DB.put('tasks', tObj);
+  Sync.mark('task', tObj.id);
 }
 async function deleteContact(id, keepMedia = false) {
   const c = getC(id); if (!c) return;
   if (!keepMedia) {
-    for (const m of [...c.cardImages, c.facePhoto, ...c.interactions.map(i => i.audioId)].filter(Boolean)) await DB.del('media', m);
+    const mids = [...c.cardImages, c.facePhoto, ...c.interactions.map(i => i.audioId)].filter(Boolean);
+    for (const m of mids) await DB.del('media', m);
+    Sync.removeMedia(mids);
   }
-  for (const tk of S.tasks.filter(x => x.contactId === id)) await DB.del('tasks', tk.id);
+  for (const tk of S.tasks.filter(x => x.contactId === id)) { await DB.del('tasks', tk.id); Sync.mark('task', tk.id, true); }
   S.tasks = S.tasks.filter(x => x.contactId !== id);
   S.contacts = S.contacts.filter(x => x.id !== id);
   await DB.del('contacts', id);
+  Sync.mark('contact', id, true);
 }
 
 /* ---------- 媒體（照片 / 錄音） ---------- */
 const urlCache = new Map();
-async function putMedia(blob) { const id = uid(); await DB.put('media', { id, blob }); return id; }
+async function putMedia(blob) { const id = uid(); await DB.put('media', { id, blob }); Sync.markMedia(id); return id; }
 async function mediaURL(id) {
   if (!id) return '';
   if (urlCache.has(id)) return urlCache.get(id);
-  const m = await DB.get('media', id); if (!m) return '';
+  let m = await DB.get('media', id);
+  if (!m) { const blob = await Sync.download(id); if (blob) m = { blob }; } // 本機沒有 → 從雲端下載
+  if (!m) return '';
   const u = URL.createObjectURL(m.blob); urlCache.set(id, u); return u;
 }
 function hydrate(root = document) {
@@ -226,7 +237,8 @@ async function processQueue() {
   busy = true;
   try {
     for (;;) {
-      const c = S.contacts.find(x => x.status === 'pending');
+      const c = S.contacts.find(x => x.status === 'pending' &&
+        (!x.origin || x.origin === DEVICE_ID || Date.now() - Date.parse(x.updatedAt || x.createdAt) > 6e5));
       if (!c) break;
       await processContact(c.id);
     }
@@ -329,7 +341,9 @@ function refresh() {
 function updateTop() {
   $('#event-pill').textContent = '📍 ' + (settings.event || t('top.setEvent'));
   const pending = S.contacts.filter(c => c.status === 'pending' || c.status === 'processing').length;
-  $('#net').textContent = (navigator.onLine ? '🟢' : '🔴 ' + t('top.offline')) + (pending ? ` ⏳${pending}` : '');
+  const ss = Sync.state();
+  const cloud = !ss.configured ? '' : { idle: ' ☁️', syncing: ' 🔄', error: ' ⚠️', signedout: ' ☁️✕', loading: ' ☁️…' }[ss.status] || '';
+  $('#net').textContent = (navigator.onLine ? '🟢' : '🔴 ' + t('top.offline')) + cloud + (pending ? ` ⏳${pending}` : '');
   const due = S.tasks.filter(tk => !tk.done && tk.due && tk.due <= today()).length;
   const a = $('.tabbar a[data-tab=tasks]');
   let dot = $('.dot', a);
@@ -355,7 +369,7 @@ function syncCap() {
   const m = $('#c-memo'), b = $('#c-booth'), e = $('#c-event');
   if (m) cap.memo = m.value;
   if (b) cap.booth = b.value;
-  if (e && e.value.trim() !== settings.event) { settings.event = e.value.trim(); saveSettings(); updateTop(); }
+  if (e && e.value.trim() !== settings.event) { settings.event = e.value.trim(); savePrefs(); updateTop(); }
 }
 function renderCapture() {
   const v = $('#view');
@@ -482,7 +496,7 @@ async function saveCapture() {
   const cardImages = [];
   for (const k of ['front', 'back']) if (cap[k]) cardImages.push(await putMedia(cap[k]));
   const c = normContact({
-    status: 'pending', warmth: cap.warmth, tags: [...cap.tags], cardImages,
+    status: 'pending', origin: DEVICE_ID, warmth: cap.warmth, tags: [...cap.tags], cardImages,
     facePhoto: cap.face ? await putMedia(cap.face) : null,
     interactions: [{ at: now, event: settings.event, booth: cap.booth, memo: cap.memo.trim(), audioId: cap.audio ? await putMedia(cap.audio) : null }],
   });
@@ -667,7 +681,7 @@ function noteModal(c) {
   $('#n-save', m).onclick = async () => {
     const memo = $('#n-memo', m).value.trim(); if (!memo) return toast(t('note.empty'));
     c.interactions.push(normContact({ interactions: [{ at: new Date().toISOString(), event: $('#n-ev', m).value.trim(), memo }] }).interactions[0]);
-    if (settings.apiKey) c.status = 'pending';
+    if (settings.apiKey) { c.status = 'pending'; c.origin = DEVICE_ID; }
     await saveContact(c); closeModal(); route(); processQueue();
   };
 }
@@ -826,6 +840,8 @@ Reply in ${dict()._aiLang}. Name specific people (Name + Company) with clear rea
  * ========================================================= */
 function renderSettings() {
   $('#view').innerHTML = `
+  <section class="card sync-card" id="sync-card">${syncCardHTML()}</section>
+  <section class="card gexport-card" id="gx-card">${gexportCardHTML()}</section>
   <section class="card"><h3>${t('set.ai')}</h3>
     <label class="field"><span>${t('set.uiLang')}</span><select id="s-uiLang">${Object.entries(LANGS).map(([k, lbl]) => `<option value="${k}" ${settings.uiLang === k ? 'selected' : ''}>${lbl}</option>`).join('')}</select></label>
     <label class="field"><span>Gemini API Key</span><input id="s-key" type="password" value="${esc(settings.apiKey)}" placeholder="AIza…" autocomplete="off"></label>
@@ -864,14 +880,15 @@ function renderSettings() {
   <p class="center muted small">${t('set.about')}</p>`;
 
   const save = () => {
-    const prevLang = settings.uiLang;
+    const prevLang = settings.uiLang, prevProfile = settings.myProfile, prevModel = settings.model;
     settings.uiLang = $('#s-uiLang').value;
     settings.apiKey = $('#s-key').value.trim();
     settings.model = $('#s-model').value.trim() || 'gemini-flash-latest';
     settings.lang = $('#s-lang').value;
     settings.myProfile = $('#s-profile').value;
     if (settings.uiLang !== prevLang) settings.lang = dict()._voice;
-    saveSettings(); applyLang(); updateTop();
+    if (settings.myProfile !== prevProfile || settings.model !== prevModel) savePrefs(); else saveSettings();
+    applyLang(); updateTop();
     if (settings.uiLang !== prevLang) renderSettings();
   };
   $$('#s-uiLang,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
@@ -902,10 +919,128 @@ function renderSettings() {
   $('#s-import').onchange = e => e.target.files[0] && importJSON(e.target.files[0]);
   $('#s-demo').onclick = loadDemo;
   $('#s-clear').onclick = async () => {
-    if (!confirm(t('set.clearConfirm'))) return;
+    const cloud = !!Sync.state().user;
+    if (!confirm(t('set.clearConfirm') + (cloud ? t('sync.clearCloud') : ''))) return;
+    if (cloud) {
+      S.contacts.forEach(c => Sync.mark('contact', c.id, true));
+      S.tasks.forEach(tk => Sync.mark('task', tk.id, true));
+      Sync.removeMedia(S.contacts.flatMap(c => [...c.cardImages, c.facePhoto, ...c.interactions.map(i => i.audioId)].filter(Boolean)));
+    }
     await Promise.all(['contacts', 'tasks', 'media'].map(s => DB.clear(s)));
     S.contacts = []; S.tasks = []; urlCache.clear(); toast(t('set.cleared')); route();
   };
+  bindSyncCard();
+  bindGExportCard();
+}
+
+/* ---------- Google Drive / Sheets 匯出卡片 ---------- */
+function gexportCardHTML() {
+  const cid = GExport.clientId();
+  const hasCfg = !!((window.EXPOTIST_CONFIG || {}).googleClientId || '').trim();
+  return `<h3>${t('gx.title')}</h3>
+    <p class="muted small">${t('gx.desc')}</p>
+    ${!hasCfg ? `<label class="field"><span>${t('gx.clientId')}</span><input id="gx-cid" value="${esc(settings.googleClientId || '')}" placeholder="123456789-xxxx.apps.googleusercontent.com" autocomplete="off"></label>` : ''}
+    <div class="actions">
+      <button id="gx-all" class="primary">${t('gx.btnAll')}</button>
+      <button id="gx-sheets">${t('gx.btnSheets')}</button>
+      <button id="gx-drive">${t('gx.btnDrive')}</button>
+    </div>
+    <p id="gx-status" class="small muted">${settings.gexportAt ? esc(t('gx.last', { t: fmtDate(settings.gexportAt) })) : ''}</p>
+    ${(settings.googleSheetUrl || settings.gdriveFolderUrl) ? `<div class="actions">
+      ${settings.googleSheetUrl ? `<a class="btn" href="${esc(settings.googleSheetUrl)}" target="_blank" rel="noopener">${t('gx.openSheet')}</a>` : ''}
+      ${settings.gdriveFolderUrl ? `<a class="btn" href="${esc(settings.gdriveFolderUrl)}" target="_blank" rel="noopener">${t('gx.openDrive')}</a>` : ''}
+    </div>` : ''}
+    ${!cid ? `<p class="muted small">${t('gx.guide')}</p>` : ''}`;
+}
+function bindGExportCard() {
+  const box = $('#gx-card'); if (!box) return;
+  GExport.preload();
+  const inp = $('#gx-cid', box);
+  if (inp) inp.onchange = () => { settings.googleClientId = inp.value.trim(); savePrefs(); GExport.preload(); toast(t('set.saved')); };
+  const run = mode => () => {
+    if (inp && inp.value.trim() !== (settings.googleClientId || '')) { settings.googleClientId = inp.value.trim(); savePrefs(); }
+    const st = $('#gx-status', box);
+    const btns = $$('#gx-all,#gx-sheets,#gx-drive', box);
+    btns.forEach(b => { b.disabled = true; });
+    GExport.run(mode, (msg, kind) => {
+      if (st) { st.textContent = msg; st.style.color = kind === 'err' ? 'var(--hot)' : kind === 'ok' ? 'var(--ok)' : ''; }
+      if (kind === 'ok' || kind === 'err') {
+        btns.forEach(b => { b.disabled = false; });
+        if (kind === 'ok') { box.innerHTML = gexportCardHTML(); bindGExportCard(); $('#gx-status', box).textContent = msg; $('#gx-status', box).style.color = 'var(--ok)'; }
+      }
+    });
+  };
+  $('#gx-all', box).onclick = run('all');
+  $('#gx-sheets', box).onclick = run('sheets');
+  $('#gx-drive', box).onclick = run('drive');
+}
+
+/* ---------- 雲端同步卡片 ---------- */
+let syncEmail = '', syncSent = false;
+function syncCardHTML() {
+  const s = Sync.state();
+  const head = `<h3>${t('sync.title')}</h3>`;
+  if (!s.configured) {
+    const c = Sync.cfg();
+    return `${head}<p class="muted small">${t('sync.desc')}</p>
+      <label class="field"><span>${t('sync.url')}</span><input id="sy-url" value="${esc(c.url)}" placeholder="https://xxxx.supabase.co" autocomplete="off"></label>
+      <label class="field"><span>${t('sync.key')}</span><input id="sy-key" value="${esc(c.key)}" placeholder="eyJhbGciOi… / sb_publishable_…" autocomplete="off"></label>
+      <button id="sy-save" class="primary">${t('sync.saveCfg')}</button>
+      <p class="muted small">${t('sync.guide')}</p>`;
+  }
+  const stLine = `<p class="small" id="sync-status">${syncStatusText(s)}</p>`;
+  if (!s.user) {
+    return `${head}${stLine}
+      <label class="field"><span>${t('sync.email')}</span><input id="sy-email" type="email" value="${esc(syncEmail)}" placeholder="you@example.com" autocomplete="email"></label>
+      <div class="actions"><button id="sy-send" class="primary">${t('sync.sendLink')}</button></div>
+      ${syncSent ? `<p class="alert info">${t('sync.sent')}</p>
+      <div class="inline"><input id="sy-code" inputmode="numeric" placeholder="${esc(t('sync.code'))}" maxlength="10"><button id="sy-verify">${t('sync.verify')}</button></div>` : ''}
+      <div class="actions"><button id="sy-reset" class="danger">${t('sync.reset')}</button></div>`;
+  }
+  return `${head}<p><b>${t('sync.signedIn', { email: esc(s.user.email || '') })}</b></p>${stLine}
+    <div class="actions">
+      <button id="sy-now" class="primary">${t('sync.now')}</button>
+      <button id="sy-share">${t('sync.share')}</button>
+      <button id="sy-out">${t('sync.signOut')}</button>
+    </div>`;
+}
+function syncStatusText(s = Sync.state()) {
+  let txt = t('sync.st.' + s.status) || s.status;
+  if (s.status === 'error') txt += esc(String(s.error).slice(0, 160));
+  if (s.lastSync && s.user) txt += ' · ' + t('sync.last', { t: esc(fmtDate(s.lastSync)) });
+  if (s.pending && s.user) txt += ' · ' + t('sync.pending', { n: s.pending });
+  return txt;
+}
+function bindSyncCard() {
+  const box = $('#sync-card'); if (!box) return;
+  const on = (sel, fn) => { const el = $(sel, box); if (el) el.onclick = fn; };
+  on('#sy-save', () => {
+    const url = $('#sy-url', box).value.trim(), key = $('#sy-key', box).value.trim();
+    if (!/^https:\/\/.+/.test(url) || key.length < 20) return toast('URL / Key ❌');
+    Sync.saveConfig(url, key); toast(t('sync.cfgSaved'));
+    setTimeout(() => location.reload(), 400);
+  });
+  on('#sy-send', async () => {
+    syncEmail = $('#sy-email', box).value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail)) return toast(t('sync.email') + ' ❌');
+    const b = $('#sy-send', box); b.disabled = true;
+    try { await Sync.signIn(syncEmail); syncSent = true; rerenderSyncCard(); }
+    catch (e) { toast('❌ ' + e.message, 5000); b.disabled = false; }
+  });
+  on('#sy-verify', async () => {
+    const code = $('#sy-code', box).value.trim(); if (!code) return;
+    try { await Sync.verify(syncEmail, code); syncSent = false; toast('✅'); }
+    catch (e) { toast('❌ ' + e.message, 5000); }
+  });
+  on('#sy-reset', () => { if (confirm(t('sync.resetConfirm'))) { Sync.resetConfig(); location.reload(); } });
+  on('#sy-now', () => Sync.syncNow());
+  on('#sy-share', () => navigator.clipboard.writeText(Sync.shareLink()).then(() => toast(t('sync.shareDone'), 6000), () => prompt('Link', Sync.shareLink())));
+  on('#sy-out', async () => { await Sync.signOut(); rerenderSyncCard(); });
+}
+function rerenderSyncCard() {
+  const box = $('#sync-card'); if (!box) return;
+  const em = $('#sy-email', box); if (em) syncEmail = em.value;
+  box.innerHTML = syncCardHTML(); bindSyncCard();
 }
 
 function exportCSV() {
@@ -934,6 +1069,7 @@ async function importJSON(file) {
     for (const m of d.media || []) {
       const bin = Uint8Array.from(atob(m.data), ch => ch.charCodeAt(0));
       await DB.put('media', { id: m.id, blob: new Blob([bin], { type: m.type }) });
+      Sync.markMedia(m.id);
     }
     for (const c of d.contacts || []) await saveContact(normContact(c));
     for (const tk of d.tasks || []) await saveTask(tk);
@@ -983,18 +1119,35 @@ async function loadDemo() {
 
 /* ---------- 啟動 ---------- */
 (async function init() {
+  Sync.consumeLink();
+  const authReturn = /access_token|error_description|[?&]code=/.test(location.hash + location.search);
   await DB.open();
   const [cs, ts] = await Promise.all([DB.all('contacts'), DB.all('tasks')]);
   S.contacts = cs.map(normContact).map(c => (c.status === 'processing' ? Object.assign(c, { status: 'pending' }) : c));
   S.tasks = ts;
   applyLang();
+  // 雲端同步
+  Sync.on(() => {
+    updateTop();
+    const st = $('#sync-status');
+    const card = $('#sync-card');
+    if (card && (!st || card.dataset.user !== String(!!Sync.state().user))) { rerenderSyncCard(); card.dataset.user = String(!!Sync.state().user); }
+    else if (st) st.innerHTML = syncStatusText();
+  });
+  window.addEventListener('expotist:synced', () => { urlCache.clear(); refresh(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.syncNow(); });
+  setInterval(() => { if (document.visibilityState === 'visible') Sync.syncNow(); }, 45000);
+  if (authReturn) {
+    await Sync.init();
+    history.replaceState(null, '', location.pathname + '#settings');
+  } else Sync.init();
   window.addEventListener('hashchange', route);
-  window.addEventListener('online', () => { updateTop(); processQueue(); });
+  window.addEventListener('online', () => { updateTop(); processQueue(); Sync.syncNow(); });
   window.addEventListener('offline', updateTop);
   $('#modal').onclick = e => { if (e.target.id === 'modal' || e.target.classList.contains('modal-x')) closeModal(); };
   $('#event-pill').onclick = () => {
     const v = prompt(t('prompt.event'), settings.event);
-    if (v !== null) { settings.event = v.trim(); saveSettings(); route(); }
+    if (v !== null) { settings.event = v.trim(); savePrefs(); route(); }
   };
   $('#lang-pill').onclick = () => {
     const order = ['zh-TW', 'en', 'zh-CN'];
@@ -1004,5 +1157,5 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=4').catch(() => {});
 })();

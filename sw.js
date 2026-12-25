@@ -1,19 +1,28 @@
-// 离线缓存：展馆网络差时 App 仍可打开并采集（AI 处理会在恢复网络后自动进行）
-const CACHE = 'expotist-v2';
-const SHELL = ['./', './index.html', './styles.css', './i18n.js', './app.js', './manifest.webmanifest', './icon.svg'];
+// 離線快取：展館網路差時 App 仍可開啟並採集（AI 與雲端同步會在恢復網路後自動進行）
+const CACHE = 'expotist-v4';
+const SHELL = ['./', './index.html', './styles.css?v=4', './i18n.js?v=4', './config.js?v=4', './sync.js?v=4', './gexport.js?v=4', './app.js?v=4', './manifest.webmanifest', './icon.svg'];
+const CDN = 'https://cdn.jsdelivr.net';
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return; // AI 请求不缓存
-  // 网络优先，失败时回退缓存
+  // 同步元件（Supabase SDK）：快取優先，離線也能載入
+  if (url.origin === CDN) {
+    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => {
+      const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r;
+    })));
+    return;
+  }
+  if (url.origin !== location.origin) return; // AI、Supabase API 不快取
+  // App 本體：網路優先（拿到最新版），失敗時回退快取
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: 'no-cache' }).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;
