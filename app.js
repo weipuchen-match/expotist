@@ -1155,7 +1155,13 @@ function syncCardHTML() {
   if (!s.user) {
     return `${stLine}
       <label class="field"><span>${t('sync.email')}</span><input id="sy-email" type="email" value="${esc(syncEmail)}" placeholder="you@example.com" autocomplete="email"></label>
-      <div class="actions"><button id="sy-send" class="primary">${t('sync.sendLink')}</button></div>
+      <label class="field"><span>${t('sync.pw')}</span><input id="sy-pw" type="password" placeholder="••••••" autocomplete="current-password"></label>
+      <div class="actions">
+        <button id="sy-login" class="primary">${t('sync.loginPw')}</button>
+        <button id="sy-reg">${t('sync.regPw')}</button>
+        <button id="sy-send">${t('sync.sendLink')}</button>
+      </div>
+      <p class="muted small">${t('sync.pwHint')}</p>
       ${syncSent ? `<p class="alert info">${t('sync.sent')}</p>
       <div class="inline"><input id="sy-code" inputmode="numeric" placeholder="${esc(t('sync.code'))}" maxlength="10"><button id="sy-verify">${t('sync.verify')}</button></div>` : ''}
       <div class="actions"><button id="sy-reset" class="danger">${t('sync.reset')}</button></div>`;
@@ -1182,6 +1188,24 @@ function bindSyncCard() {
     if (!/^https:\/\/.+/.test(url) || key.length < 20) return toast('URL / Key ❌');
     Sync.saveConfig(url, key); toast(t('sync.cfgSaved'));
     setTimeout(() => location.reload(), 400);
+  });
+  on('#sy-login', async () => {
+    syncEmail = $('#sy-email', box).value.trim();
+    const pw = $('#sy-pw', box).value;
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail) || pw.length < 6) return toast(t('sync.pw'));
+    const b = $('#sy-login', box); b.disabled = true;
+    try { await Sync.signInPw(syncEmail, pw); toast(t('sync.st.idle')); }
+    catch (e) { toast(e.message, 5000); b.disabled = false; }
+  });
+  on('#sy-reg', async () => {
+    syncEmail = $('#sy-email', box).value.trim();
+    const pw = $('#sy-pw', box).value;
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail) || pw.length < 6) return toast(t('sync.pw'));
+    const b = $('#sy-reg', box); b.disabled = true;
+    try {
+      const signedIn = await Sync.signUpPw(syncEmail, pw);
+      if (!signedIn) toast(t('sync.needConfirm'), 6000);
+    } catch (e) { toast(e.message, 5000); b.disabled = false; }
   });
   on('#sy-send', async () => {
     syncEmail = $('#sy-email', box).value.trim();
@@ -1318,7 +1342,7 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.1').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.2').catch(() => {});
 })();
 
 /* ---------- 展會管理彈窗（切換 / 新增 / 批次重新命名） ---------- */

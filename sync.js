@@ -87,6 +87,17 @@ const Sync = (() => {
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } });
     if (error) throw error;
   }
+  async function signInPw(email, password) {
+    if (!sb) throw new Error(t('sync.loadFail'));
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+  }
+  async function signUpPw(email, password) {
+    if (!sb) throw new Error(t('sync.loadFail'));
+    const { data, error } = await sb.auth.signUp({ email, password });
+    if (error) throw error;
+    return !!(data && data.session);
+  }
   async function verify(email, token) {
     const { error } = await sb.auth.verifyOtp({ email, token: token.trim(), type: 'email' });
     if (error) throw error;
@@ -261,7 +272,7 @@ const Sync = (() => {
 
   return {
     init, consumeLink, shareLink, saveConfig, resetConfig, configured, cfg,
-    signIn, verify, signOut, mark, markMedia, removeMedia, schedule, syncNow, download,
+    signIn, signInPw, signUpPw, verify, signOut, mark, markMedia, removeMedia, schedule, syncNow, download,
     on: f => listeners.add(f),
     state: () => ({ status, error: lastError, user, configured: configured(), lastSync: load('lastSync', null), pending: Object.keys(dirty()).length + pendingMedia().length }),
   };
