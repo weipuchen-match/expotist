@@ -200,7 +200,8 @@ details.card.fold .fold-body { padding: 0 14px 14px; border-top: 1px solid var(-
 .timeline { border-left: 2px solid #cbd5e1; margin-left: 8px; padding-left: 16px; }
 .tl-item { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; margin-bottom: 12px; box-shadow: var(--shadow); }
 .tl-item::before { content: ""; position: absolute; left: -24px; top: 16px; width: 12px; height: 12px; border-radius: 99px; background: var(--grad); border: 2px solid var(--bg); }
-.tl-head { font-size: 12px; color: var(--muted); }
+.tl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.tl-edit { padding: 3px 8px; font-size: 11.5px; border-radius: 7px; flex: none; }
 .tl-item p { margin: 6px 0; }
 .kv { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; font-size: 14px; }
 .kv > b { flex: none; width: 54px; font-size: 12px; color: var(--muted); font-weight: 500; }
