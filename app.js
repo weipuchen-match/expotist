@@ -21,8 +21,36 @@ const fmtDate = iso => iso ? new Date(iso).toLocaleString(dict()._locale || 'zh-
 const arr = v => Array.isArray(v) ? v.filter(Boolean).map(x => String(x).trim()).filter(Boolean) : (v ? [String(v)] : []);
 const split = s => String(s || '').split(/[,，、;；\n]/).map(x => x.trim()).filter(Boolean);
 const uniq = a => [...new Set(a)];
-const WARMTH_EMOJI = { hot: '🔥', warm: '🌤', cold: '❄️' };
 const TAG_KEYS = ['client', 'supplier', 'partner', 'distributor', 'investor', 'media', 'peer'];
+const ICONS = {
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  flip: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 1 0-16 0"/>',
+  mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  bldg: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01"/>',
+  tag: '<path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.42 0l7.58-7.58a1 1 0 0 0 0-1.42L12 2Z"/><circle cx="7" cy="7" r="1"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  spark: '<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>',
+};
+const ic = name => `<svg class="ic" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
+const prioBadge = w => w && ['hot', 'warm', 'cold'].includes(w) ? `<span class="prio prio-${w}"><i></i>${t('w.' + w)}</span>` : '';
+const prioDot = w => `<i class="pdot ${w}"></i>`;
+const isDemoContact = c => !!(c.demo || (c.emails || []).some(e => /-demo\./i.test(e)));
+async function clearDemoData() {
+  const demos = S.contacts.filter(isDemoContact);
+  if (!demos.length) return;
+  for (const c of demos) await deleteContact(c.id);
+  toast(t('demo.cleared', { n: demos.length }));
+  route();
+}
 
 /* ---------- 設定與多語系 ---------- */
 const SETTINGS_KEY = 'expotist.settings';
@@ -339,11 +367,12 @@ function refresh() {
   updateTop();
 }
 function updateTop() {
-  $('#event-pill').textContent = '📍 ' + (settings.event || t('top.setEvent'));
+  $('#event-pill').innerHTML = `${ic('pin')}<span>${esc(settings.event || t('top.setEvent'))}</span>`;
   const pending = S.contacts.filter(c => c.status === 'pending' || c.status === 'processing').length;
   const ss = Sync.state();
-  const cloud = !ss.configured ? '' : { idle: ' ☁️', syncing: ' 🔄', error: ' ⚠️', signedout: ' ☁️✕', loading: ' ☁️…' }[ss.status] || '';
-  $('#net').textContent = (navigator.onLine ? '🟢' : '🔴 ' + t('top.offline')) + cloud + (pending ? ` ⏳${pending}` : '');
+  const dotCls = !navigator.onLine ? 'off' : ss.status === 'syncing' ? 'sync' : ss.status === 'error' ? 'err' : '';
+  const txt = !navigator.onLine ? t('top.offline') : ss.status === 'syncing' ? t('sync.st.syncing') : ss.user ? t('sync.st.idle') : t('top.online');
+  $('#net').innerHTML = `<i class="ndot ${dotCls}"></i>${esc(txt)}${pending ? ` (${pending})` : ''}`;
   const due = S.tasks.filter(tk => !tk.done && tk.due && tk.due <= today()).length;
   const a = $('.tabbar a[data-tab=tasks]');
   let dot = $('.dot', a);
@@ -358,7 +387,7 @@ const cap = { front: null, back: null, face: null, audio: null, warmth: 'warm', 
 let rec = null;
 
 function shotHTML(k) {
-  const [icon, label] = { front: ['📇', t('cap.front')], back: ['🔄', t('cap.back')], face: ['🙂', t('cap.face')] }[k];
+  const [icon, label] = { front: [ic('card'), t('cap.front')], back: [ic('flip'), t('cap.back')], face: [ic('user'), t('cap.face')] }[k];
   const img = cap[k] ? `<img src="${URL.createObjectURL(cap[k])}" alt="">` : '';
   const sub = k === 'front' && !cap[k] ? `<small>${t('cap.frontSub')}</small>` : '';
   return `<label class="shot ${cap[k] ? 'has' : ''}" data-k="${k}">
@@ -401,16 +430,16 @@ function renderCapture() {
   ${quickManual}
   <section class="card">
     <div class="rec-row">
-      <button id="rec-btn" class="rec ${rec ? 'on' : ''}">${rec ? t('cap.stop') : t('cap.rec')}</button>
+      <button id="rec-btn" class="rec ${rec ? 'on' : ''}">${rec ? ic('stop') + ' ' + t('cap.stop') : ic('mic') + ' ' + t('cap.rec')}</button>
       <span id="rec-time"></span>
-      <input id="c-booth" class="booth-in" value="${esc(cap.booth)}" placeholder="📍 ${esc(t('cap.boothPh'))}">
+      <input id="c-booth" class="booth-in" value="${esc(cap.booth)}" placeholder="${esc(t('cap.boothPh'))}">
     </div>
     <textarea id="c-memo" rows="3" placeholder="${esc(t('cap.memoPh'))}">${esc(cap.memo)}</textarea>
     <div class="phrases">${phrases.map(p => `<button type="button" data-ph="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div>
     <audio id="c-audio" controls ${cap.audio ? '' : 'hidden'}></audio>
   </section>
   <section class="card">
-    <div class="seg" id="c-warmth">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${cap.warmth === k ? 'sel' : ''}">${WARMTH_EMOJI[k]} ${t('w.' + k)}</button>`).join('')}</div>
+    <div class="seg" id="c-warmth">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${cap.warmth === k ? 'sel' : ''}">${prioDot(k)}${t('w.' + k)}</button>`).join('')}</div>
     <div class="chips" id="c-tags">${TAG_KEYS.map(k => { const lbl = t('tag.' + k); return `<button class="chip ${cap.tags.has(lbl) ? 'sel' : ''}" data-t="${esc(lbl)}">${esc(lbl)}</button>`; }).join('')}</div>
   </section>
   <p id="cap-stats" class="muted center small"></p></div>
@@ -492,7 +521,7 @@ async function toggleRec() {
       sr.onend = () => { if (rec && rec.sr === sr) try { sr.start(); } catch { /* ignore */ } };
       try { sr.start(); rec.sr = sr; } catch { /* ignore */ }
     }
-    const b = $('#rec-btn'); b.classList.add('on'); b.textContent = t('cap.stop');
+    const b = $('#rec-btn'); b.classList.add('on'); b.innerHTML = ic('stop') + ' ' + t('cap.stop');
   } catch (e) { toast(t('cap.micErr') + e.message, 4000); }
 }
 async function stopRec() {
@@ -537,13 +566,16 @@ const ui = { q: '', f: 'all', ev: '' };
 const allEvents = () => uniq(S.contacts.flatMap(c => c.interactions.map(i => i.event)).filter(Boolean));
 
 function renderContacts() {
+  const demoN = S.contacts.filter(isDemoContact).length;
   $('#view').innerHTML = `
+  ${demoN ? `<div class="demo-bar"><span>${t('demo.banner', { n: demoN })}</span><button id="clr-demo" type="button">${t('demo.clear')}</button></div>` : ''}
   <div class="searchbar"><input id="q" type="search" placeholder="${esc(t('list.search'))}" value="${esc(ui.q)}"></div>
   <div class="chips" id="flt">
-    ${[['all', t('list.all')], ['today', t('list.today')], ['hot', '🔥 ' + t('w.hot')], ['warm', '🌤 ' + t('w.warm')], ['cold', '❄️ ' + t('w.cold')], ['pending', t('list.pending')]].map(([k, lbl]) => `<button class="chip ${ui.f === k ? 'sel' : ''}" data-f="${k}">${lbl}</button>`).join('')}
+    ${[['all', t('list.all')], ['today', t('list.today')], ['hot', prioDot('hot') + t('w.hot')], ['warm', prioDot('warm') + t('w.warm')], ['cold', prioDot('cold') + t('w.cold')], ['pending', t('list.pending')]].map(([k, lbl]) => `<button class="chip ${ui.f === k ? 'sel' : ''}" data-f="${k}">${lbl}</button>`).join('')}
     <select id="ev" class="chip-select"><option value="">${t('list.allEvents')}</option>${allEvents().map(e => `<option ${ui.ev === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
   </div>
   <div id="list"></div>`;
+  if ($('#clr-demo')) $('#clr-demo').onclick = clearDemoData;
   $('#q').oninput = e => { ui.q = e.target.value; renderContactList(); };
   $$('#flt [data-f]').forEach(b => b.onclick = () => { ui.f = b.dataset.f; renderContacts(); });
   $('#ev').onchange = e => { ui.ev = e.target.value; renderContactList(); };
@@ -573,12 +605,12 @@ function contactRow(c) {
   const av = !c.name && c.cardImages[0] ? `<img class="avatar card-thumb" data-media="${c.cardImages[0]}" alt="">` : avatar(c);
   return `<div class="row-wrap"><a class="row-item" href="#contact/${c.id}">${av}
     <div class="grow">
-      <div class="title">${esc(displayName(c))} ${WARMTH_EMOJI[c.warmth] || ''} ${st}</div>
+      <div class="title">${esc(displayName(c))} ${prioBadge(c.warmth)} ${st}</div>
       <div class="sub">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
-      ${c.memoryHook ? `<div class="hook">💡 ${esc(c.memoryHook)}</div>` : ''}
+      ${c.memoryHook ? `<div class="hook">${esc(c.memoryHook)}</div>` : ''}
     </div>
     <div class="meta">${esc(localDate(lastAt(c)).slice(5))}${open ? `<br><span class="badge">${t('list.todo', { n: open })}</span>` : ''}</div></a>
-    <button class="quick-act" data-qfu="${c.id}" title="${esc(t('act.email'))}">✉️</button></div>`;
+    <button class="quick-act" data-qfu="${c.id}" title="${esc(t('act.email'))}">${ic('mail')}</button></div>`;
 }
 
 function interactionHTML(i) {
@@ -619,16 +651,16 @@ function renderContact(id) {
   const tasks = S.tasks.filter(tk => tk.contactId === id).sort(byDue);
   const web = c.website ? (/^https?:/i.test(c.website) ? c.website : 'https://' + c.website) : '';
   const info = [
-    ['📞', c.phones.map(p => `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}">${esc(p)}</a>`).join('<br>')],
-    ['✉️', c.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join('<br>')],
-    ['🌐', web ? `<a href="${esc(web)}" target="_blank" rel="noopener">${esc(c.website)}</a>` : ''],
-    ['💬', esc(c.wechat)], ['📍', esc(c.address)], ['🏭', esc(c.industry)], ['🏢', esc(c.companySummary)],
+    [ic('phone'), c.phones.map(p => `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}">${esc(p)}</a>`).join('<br>')],
+    [ic('mail'), c.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join('<br>')],
+    [ic('globe'), web ? `<a href="${esc(web)}" target="_blank" rel="noopener">${esc(c.website)}</a>` : ''],
+    [ic('msg'), esc(c.wechat)], [ic('pin'), esc(c.address)], [ic('tag'), esc(c.industry)], [ic('bldg'), esc(c.companySummary)],
   ].filter(x => x[1]);
   $('#view').innerHTML = `
   <a href="#contacts" class="back">${t('d.back')}</a>
   <section class="card hero">${avatar(c, 'avatar lg')}
     <div class="grow">
-      <h2>${esc(displayName(c))} ${WARMTH_EMOJI[c.warmth] || ''}</h2>
+      <h2>${esc(displayName(c))} ${prioBadge(c.warmth)}</h2>
       <div class="sub">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
       <div class="chips small">${c.tags.map(tg => `<span class="chip sel">${esc(tg)}</span>`).join('')}${c.score ? `<span class="chip">${t('d.potential')} ${'★'.repeat(c.score)}${'☆'.repeat(5 - c.score)}</span>` : ''}</div>
     </div>
@@ -636,14 +668,14 @@ function renderContact(id) {
   ${c.status === 'error' ? `<div class="alert">${t('d.aiErr')}${esc(c.error)}</div>` : ''}
   ${c.status === 'processing' ? `<div class="alert info">${t('d.aiRunning')}</div>` : ''}
   ${c.status === 'pending' ? `<div class="alert info">${t('d.waiting')}${settings.apiKey ? '' : t('d.waitingNoKey')}</div>` : ''}
-  ${c.memoryHook ? `<div class="hook big">💡 ${esc(c.memoryHook)}</div>` : ''}
+  ${c.memoryHook ? `<div class="hook big">${esc(c.memoryHook)}</div>` : ''}
   <div class="actions">
-    <button data-act="email">${t('act.email')}</button>
-    <button data-act="note">${t('act.note')}</button>
-    <button data-act="edit">${t('act.edit')}</button>
-    <button data-act="ai">${t('act.ai')}</button>
-    <button data-act="vcf">${t('act.vcf')}</button>
-    <button data-act="del" class="danger">🗑</button>
+    <button data-act="email">${ic('mail')} ${t('act.email')}</button>
+    <button data-act="note">${ic('plus')} ${t('act.note')}</button>
+    <button data-act="edit">${ic('edit')} ${t('act.edit')}</button>
+    <button data-act="ai">${ic('spark')} ${t('act.ai')}</button>
+    <button data-act="vcf">${ic('card')} ${t('act.vcf')}</button>
+    <button data-act="del" class="danger" title="${esc(t('act.del'))}">${ic('trash')}</button>
   </div>
   ${(c.cardImages.length || c.facePhoto) ? `<div class="gallery">${[...c.cardImages, c.facePhoto].filter(Boolean).map(m => `<img data-media="${m}" data-zoom alt="">`).join('')}</div>` : ''}
   ${info.length ? `<section class="card"><div class="info">${info.map(([i, h]) => `<div><span>${i}</span><div>${h}</div></div>`).join('')}</div></section>` : ''}
@@ -685,7 +717,7 @@ function editContact(c) {
     ['address', t('f.address')], ['companySummary', t('f.companySummary')], ['memoryHook', t('f.memoryHook')]];
   const m = openModal(`<h3>${t('edit.title')}</h3><form id="ef">
     ${F.map(([k, l]) => `<label class="field"><span>${l}</span><input name="${k}" value="${esc(Array.isArray(c[k]) ? c[k].join(', ') : c[k])}"></label>`).join('')}
-    <label class="field"><span>${t('f.warmth')}</span><select name="warmth">${['hot', 'warm', 'cold'].map(k => `<option value="${k}" ${c.warmth === k ? 'selected' : ''}>${WARMTH_EMOJI[k]} ${t('w.' + k)}</option>`).join('')}</select></label>
+    <label class="field"><span>${t('f.warmth')}</span><select name="warmth">${['hot', 'warm', 'cold'].map(k => `<option value="${k}" ${c.warmth === k ? 'selected' : ''}>${t('w.' + k)}</option>`).join('')}</select></label>
     <label class="field"><span>${t('f.tags')}</span><input name="tags" value="${esc(c.tags.join(', '))}"></label>
     <button class="primary big">${t('save')}</button></form>`);
   $('#ef', m).onsubmit = async e => {
@@ -796,9 +828,9 @@ function reviewDeckModal(list) {
         <h2 style="margin:0;font-size:18px">${esc(displayName(c))}</h2>
         <div class="sub">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
       </div><a href="#contact/${c.id}" class="btn" id="dk-open">${t('act.edit')}</a></div>
-      ${c.memoryHook ? `<div class="hook big">💡 ${esc(c.memoryHook)}</div>` : ''}
+      ${c.memoryHook ? `<div class="hook big">${esc(c.memoryHook)}</div>` : ''}
       ${(last.summary || last.memo) ? `<p class="small">${esc(last.summary || last.memo)}</p>` : ''}
-      <div class="seg" id="dk-w" style="margin-bottom:10px">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${c.warmth === k ? 'sel' : ''}">${WARMTH_EMOJI[k]} ${t('w.' + k)}</button>`).join('')}</div>
+      <div class="seg" id="dk-w" style="margin-bottom:10px">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${c.warmth === k ? 'sel' : ''}">${prioDot(k)}${t('w.' + k)}</button>`).join('')}</div>
       <div id="fu-out" class="pre muted">${t('fu.hint')}</div>
       <div class="actions">
         <button id="dk-gen" class="primary">${t('fu.gen')}</button>
@@ -888,7 +920,7 @@ function renderInsights() {
       : `<div class="muted small">${t('ins.noMatch')}</div>`}
   </section>
   ${bars(t('ins.byEvent'), countBy(C.flatMap(c => uniq(c.interactions.map(i => i.event || t('ins.unspecified'))))))}
-  ${bars(t('ins.byWarmth'), countBy(C.map(c => WARMTH_EMOJI[c.warmth] ? `${WARMTH_EMOJI[c.warmth]} ${t('w.' + c.warmth)}` : t('w.none'))))}
+  ${bars(t('ins.byWarmth'), countBy(C.map(c => c.warmth ? t('w.' + c.warmth) : t('w.none'))))}
   ${bars(t('ins.byIndustry'), countBy(C.map(c => c.industry || t('ins.unknown'))).slice(0, 8))}
   ${bars(t('ins.topNeeds'), countBy(C.flatMap(c => c.interactions.flatMap(i => i.needs))).slice(0, 10))}
   ${bars(t('ins.topics'), countBy(C.flatMap(c => c.interactions.flatMap(i => i.topics))).slice(0, 12))}
@@ -944,14 +976,14 @@ Reply in ${dict()._aiLang}. Output only the message.` }], false)).trim();
  * 視圖 5：設定 & 資料
  * ========================================================= */
 function renderSettings() {
-  const ss = Sync.state(), aiOn = !!settings.apiKey, gxOn = !!GExport.clientId();
-  const syncBadge = ss.user ? t('set.stOn') : ss.configured ? t('set.stWait') : t('set.stOff');
+  const ss = Sync.state(), aiOn = !!settings.apiKey, gxOn = !!GExport.clientId(), demoN = S.contacts.filter(isDemoContact).length;
+  const syncBadge = ss.status === 'error' ? t('st.error') : ss.user ? t('set.stOn') : ss.configured ? t('set.stWait') : t('set.stOff');
   $('#view').innerHTML = `
   <section class="card"><h3>${t('set.overview')}</h3>
     <div class="status-grid">
-      <button type="button" class="st-pill ${aiOn ? 'on' : ''}" data-jump="#sec-basic"><b>🤖 AI</b><span>${aiOn ? t('set.stOn') : t('set.stOff')}</span></button>
-      <button type="button" class="st-pill ${ss.user ? 'on' : ''}" data-jump="#fold-sync"><b>☁️ Sync</b><span>${syncBadge}</span></button>
-      <button type="button" class="st-pill ${gxOn ? 'on' : ''}" data-jump="#fold-gx"><b>📊 Google</b><span>${gxOn ? t('set.stOn') : t('set.stOff')}</span></button>
+      <button type="button" class="st-pill ${aiOn ? 'on' : ''}" data-jump="#sec-basic"><b>AI</b><span>${aiOn ? t('set.stOn') : t('set.stOff')}</span></button>
+      <button type="button" class="st-pill ${ss.user && ss.status !== 'error' ? 'on' : ''}" data-jump="#fold-sync"><b>Cloud Sync</b><span>${syncBadge}</span></button>
+      <button type="button" class="st-pill ${gxOn ? 'on' : ''}" data-jump="#fold-gx"><b>Google Export</b><span>${gxOn ? t('set.stOn') : t('set.stOff')}</span></button>
     </div>
   </section>
   <section class="card" id="sec-basic"><h3>${t('set.basic')}</h3>
@@ -995,6 +1027,7 @@ function renderSettings() {
         <button id="s-json">${t('set.backup')}</button>
         <label class="btn">${t('set.import')}<input id="s-import" type="file" accept=".json,application/json" hidden></label>
         <button id="s-demo">${t('set.demo')}</button>
+        ${demoN ? `<button id="s-clrdemo" class="danger">${t('demo.clear')} (${demoN})</button>` : ''}
         <button id="s-clear" class="danger">${t('set.clear')}</button>
       </div>
       <p class="muted small">${t('set.dataNote', { c: S.contacts.length, t: S.tasks.length })}</p>
@@ -1049,6 +1082,7 @@ function renderSettings() {
   $('#s-json').onclick = exportJSON;
   $('#s-import').onchange = e => e.target.files[0] && importJSON(e.target.files[0]);
   $('#s-demo').onclick = loadDemo;
+  if ($('#s-clrdemo')) $('#s-clrdemo').onclick = clearDemoData;
   $('#s-clear').onclick = async () => {
     const cloud = !!Sync.state().user;
     if (!confirm(t('set.clearConfirm') + (cloud ? t('sync.clearCloud') : ''))) return;
@@ -1224,6 +1258,7 @@ async function loadDemo() {
   for (let idx = 0; idx < D.people.length; idx++) {
     const p = D.people[idx], m = DEMO_META[idx];
     const c = normContact({
+      demo: true,
       name: p.name, title: p.title, company: p.company, industry: p.industry, memoryHook: p.hook,
       phones: m.phones || [], emails: m.emails || [], website: m.website || '', wechat: m.wechat || '',
       warmth: m.warmth, score: m.score, tags: m.tagKeys.map(k => t('tag.' + k)), status: 'done',
@@ -1274,10 +1309,7 @@ async function loadDemo() {
   window.addEventListener('online', () => { updateTop(); processQueue(); Sync.syncNow(); });
   window.addEventListener('offline', updateTop);
   $('#modal').onclick = e => { if (e.target.id === 'modal' || e.target.classList.contains('modal-x')) closeModal(); };
-  $('#event-pill').onclick = () => {
-    const v = prompt(t('prompt.event'), settings.event);
-    if (v !== null) { settings.event = v.trim(); savePrefs(); route(); }
-  };
+  $('#event-pill').onclick = eventManagerModal;
   $('#lang-pill').onclick = () => {
     const order = ['zh-TW', 'en', 'zh-CN'];
     settings.uiLang = order[(order.indexOf(settings.uiLang) + 1) % order.length];
@@ -1286,5 +1318,49 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=5').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.1').catch(() => {});
 })();
+
+/* ---------- 展會管理彈窗（切換 / 新增 / 批次重新命名） ---------- */
+function eventManagerModal() {
+  const counts = new Map();
+  S.contacts.forEach(c => uniq(c.interactions.map(i => i.event).filter(Boolean)).forEach(ev => counts.set(ev, (counts.get(ev) || 0) + 1)));
+  if (settings.event && !counts.has(settings.event)) counts.set(settings.event, 0);
+  const events = [...counts.entries()].sort((a, b) => (a[0] === settings.event ? -1 : b[0] === settings.event ? 1 : b[1] - a[1]));
+  const m = openModal(`<h3>${t('ev.title')}</h3>
+    <label class="field"><span>${t('ev.current')}</span>
+      <div class="inline" style="margin-top:0">
+        <input id="ev-in" value="${esc(settings.event)}" placeholder="${esc(t('cap.eventPh'))}">
+        <button id="ev-apply" class="primary" style="white-space:nowrap">${t('ev.apply')}</button>
+      </div>
+    </label>
+    <p class="small muted" style="margin:14px 0 6px">${t('ev.list')}</p>
+    <div>${events.length ? events.map(([name, n]) => `<div class="ev-row">
+      <div class="grow"><div class="ev-name">${esc(name)} ${name === settings.event ? `<span class="badge">${t('ev.active')}</span>` : ''}</div>
+      <div class="small muted">${t('ev.count', { n })}</div></div>
+      <div class="ev-acts">
+        ${name !== settings.event ? `<button data-ev-sw="${esc(name)}">${t('ev.switch')}</button>` : ''}
+        <button data-ev-rn="${esc(name)}">${t('ev.rename')}</button>
+      </div></div>`).join('') : `<p class="muted small">${t('ev.none')}</p>`}</div>`);
+  $('#ev-apply', m).onclick = () => {
+    settings.event = $('#ev-in', m).value.trim(); savePrefs(); closeModal(); route();
+  };
+  $$('[data-ev-sw]', m).forEach(b => b.onclick = () => {
+    settings.event = b.dataset.evSw; savePrefs(); closeModal(); route();
+  });
+  $$('[data-ev-rn]', m).forEach(b => b.onclick = async () => {
+    const oldName = b.dataset.evRn;
+    const next = prompt(t('ev.renamePrompt', { old: oldName }), oldName);
+    if (!next || !next.trim() || next.trim() === oldName) return;
+    const newName = next.trim();
+    let changed = 0;
+    for (const c of S.contacts) {
+      let hit = false;
+      c.interactions.forEach(i => { if (i.event === oldName) { i.event = newName; hit = true; } });
+      if (hit) { await saveContact(c); changed++; }
+    }
+    if (settings.event === oldName) { settings.event = newName; savePrefs(); }
+    toast(t('ev.renamed', { n: changed }));
+    eventManagerModal(); route();
+  });
+}
