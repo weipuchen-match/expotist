@@ -354,22 +354,24 @@ function updateTop() {
 /* =========================================================
  * 視圖 1：現場採集（目標：每人 15 秒）
  * ========================================================= */
-const cap = { front: null, back: null, face: null, audio: null, warmth: 'warm', tags: new Set(), memo: '', booth: '' };
+const cap = { front: null, back: null, face: null, audio: null, warmth: 'warm', tags: new Set(), memo: '', booth: '', name: '', company: '', lastSavedId: null };
 let rec = null;
 
 function shotHTML(k) {
   const [icon, label] = { front: ['📇', t('cap.front')], back: ['🔄', t('cap.back')], face: ['🙂', t('cap.face')] }[k];
   const img = cap[k] ? `<img src="${URL.createObjectURL(cap[k])}" alt="">` : '';
+  const sub = k === 'front' && !cap[k] ? `<small>${t('cap.frontSub')}</small>` : '';
   return `<label class="shot ${cap[k] ? 'has' : ''}" data-k="${k}">
     <input type="file" accept="image/*" capture="environment" hidden>${img}
-    <div class="ph"><b>${icon}</b>${label}</div>
+    <div class="ph"><b>${icon}</b>${label}${sub}</div>
     ${cap[k] ? `<button class="x" data-clear="${k}" aria-label="${esc(t('cap.remove'))}">×</button>` : ''}</label>`;
 }
 function syncCap() {
-  const m = $('#c-memo'), b = $('#c-booth'), e = $('#c-event');
+  const m = $('#c-memo'), b = $('#c-booth'), qn = $('#c-qname'), qc = $('#c-qcomp');
   if (m) cap.memo = m.value;
   if (b) cap.booth = b.value;
-  if (e && e.value.trim() !== settings.event) { settings.event = e.value.trim(); savePrefs(); updateTop(); }
+  if (qn) cap.name = qn.value;
+  if (qc) cap.company = qc.value;
 }
 function renderCapture() {
   const v = $('#view');
@@ -384,27 +386,35 @@ function renderCapture() {
       </div>
     </div>
   </section>` : '';
+  const lastC = cap.lastSavedId ? getC(cap.lastSavedId) : null;
+  const savedBanner = lastC ? `<div class="saved-bar" id="saved-bar">
+    <span>${t('cap.justSaved', { name: esc(displayName(lastC)) })}${lastC.status === 'processing' ? ' · ' + t('st.processing') : ''}</span>
+    <a href="#contact/${lastC.id}">${t('cap.viewNow')}</a></div>` : '';
+  const quickManual = !settings.apiKey ? `<section class="card compact"><div class="grid2">
+    <input id="c-qname" value="${esc(cap.name)}" placeholder="${esc(t('cap.quickName'))}">
+    <input id="c-qcomp" value="${esc(cap.company)}" placeholder="${esc(t('cap.quickComp'))}">
+  </div></section>` : '';
+  const phrases = t('cap.phrases');
 
-  v.innerHTML = `${welcome}
-  <section class="card compact"><div class="grid2">
-    <label class="field"><span>${t('cap.event')}</span><input id="c-event" value="${esc(settings.event)}" placeholder="${esc(t('cap.eventPh'))}"></label>
-    <label class="field"><span>${t('cap.booth')}</span><input id="c-booth" value="${esc(cap.booth)}" placeholder="${esc(t('cap.boothPh'))}"></label>
-  </div></section>
+  v.innerHTML = `<div class="cap-page">${welcome}${savedBanner}
   <section class="shots">${['front', 'back', 'face'].map(shotHTML).join('')}</section>
+  ${quickManual}
   <section class="card">
     <div class="rec-row">
       <button id="rec-btn" class="rec ${rec ? 'on' : ''}">${rec ? t('cap.stop') : t('cap.rec')}</button>
       <span id="rec-time"></span>
+      <input id="c-booth" class="booth-in" value="${esc(cap.booth)}" placeholder="📍 ${esc(t('cap.boothPh'))}">
     </div>
-    <textarea id="c-memo" rows="4" placeholder="${esc(t('cap.memoPh'))}">${esc(cap.memo)}</textarea>
+    <textarea id="c-memo" rows="3" placeholder="${esc(t('cap.memoPh'))}">${esc(cap.memo)}</textarea>
+    <div class="phrases">${phrases.map(p => `<button type="button" data-ph="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div>
     <audio id="c-audio" controls ${cap.audio ? '' : 'hidden'}></audio>
   </section>
   <section class="card">
     <div class="seg" id="c-warmth">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${cap.warmth === k ? 'sel' : ''}">${WARMTH_EMOJI[k]} ${t('w.' + k)}</button>`).join('')}</div>
     <div class="chips" id="c-tags">${TAG_KEYS.map(k => { const lbl = t('tag.' + k); return `<button class="chip ${cap.tags.has(lbl) ? 'sel' : ''}" data-t="${esc(lbl)}">${esc(lbl)}</button>`; }).join('')}</div>
   </section>
-  <button id="c-save" class="primary big">${t('cap.save')}</button>
-  <p id="cap-stats" class="muted center small"></p>`;
+  <p id="cap-stats" class="muted center small"></p></div>
+  <div class="save-dock"><div class="save-dock-inner"><button id="c-save" class="primary big">${t('cap.save')}</button></div></div>`;
 
   if ($('#w-demo')) $('#w-demo').onclick = loadDemo;
   if (cap.audio) $('#c-audio').src = URL.createObjectURL(cap.audio);
@@ -417,15 +427,20 @@ function renderCapture() {
   $$('[data-clear]', v).forEach(b => b.onclick = e => {
     e.preventDefault(); e.stopPropagation(); syncCap(); cap[b.dataset.clear] = null; renderCapture();
   });
+  $$('[data-ph]', v).forEach(b => b.onclick = () => {
+    const m = $('#c-memo'), sep = m.value.trim() ? (settings.uiLang === 'en' ? '; ' : '、') : '';
+    m.value = m.value.trim() + sep + b.dataset.ph; cap.memo = m.value;
+  });
   $$('#c-warmth button', v).forEach(b => b.onclick = () => {
     cap.warmth = b.dataset.w; $$('#c-warmth button', v).forEach(x => x.classList.toggle('sel', x === b));
   });
   $$('#c-tags button', v).forEach(b => b.onclick = () => {
     const tg = b.dataset.t; cap.tags.has(tg) ? cap.tags.delete(tg) : cap.tags.add(tg); b.classList.toggle('sel');
   });
-  $('#c-event').onchange = syncCap;
   $('#c-memo').oninput = () => { cap.memo = $('#c-memo').value; };
   $('#c-booth').oninput = () => { cap.booth = $('#c-booth').value; };
+  if ($('#c-qname')) $('#c-qname').oninput = () => { cap.name = $('#c-qname').value; };
+  if ($('#c-qcomp')) $('#c-qcomp').oninput = () => { cap.company = $('#c-qcomp').value; };
   $('#rec-btn').onclick = toggleRec;
   $('#c-save').onclick = saveCapture;
   updateCaptureStats();
@@ -437,6 +452,11 @@ function updateCaptureStats() {
   const p = S.contacts.filter(c => c.status === 'pending' || c.status === 'processing').length;
   el.innerHTML = t('cap.statsToday', { n }) + (p ? t('cap.statsPending', { n: p }) : '') +
     (settings.apiKey ? '' : ` · <a href="#settings">${t('cap.noKey')}</a>`);
+  const sb = $('#saved-bar');
+  if (sb && cap.lastSavedId) {
+    const lc = getC(cap.lastSavedId);
+    if (lc) $('span', sb).textContent = t('cap.justSaved', { name: displayName(lc) }) + (lc.status === 'processing' ? ' · ' + t('st.processing') : '');
+  }
 }
 
 async function toggleRec() {
@@ -490,18 +510,20 @@ async function stopRec() {
 async function saveCapture() {
   if (rec) await stopRec();
   syncCap();
-  if (!cap.front && !cap.back && !cap.face && !cap.memo.trim() && !cap.audio) return toast(t('cap.needSomething'));
+  if (!cap.front && !cap.back && !cap.face && !cap.memo.trim() && !cap.audio && !cap.name.trim()) return toast(t('cap.needSomething'));
   const btn = $('#c-save'); btn.disabled = true;
   const now = new Date().toISOString();
   const cardImages = [];
   for (const k of ['front', 'back']) if (cap[k]) cardImages.push(await putMedia(cap[k]));
   const c = normContact({
-    status: 'pending', origin: DEVICE_ID, warmth: cap.warmth, tags: [...cap.tags], cardImages,
+    name: cap.name.trim(), company: cap.company.trim(),
+    status: settings.apiKey || !cap.name.trim() ? 'pending' : 'done',
+    origin: DEVICE_ID, warmth: cap.warmth, tags: [...cap.tags], cardImages,
     facePhoto: cap.face ? await putMedia(cap.face) : null,
     interactions: [{ at: now, event: settings.event, booth: cap.booth, memo: cap.memo.trim(), audioId: cap.audio ? await putMedia(cap.audio) : null }],
   });
   await saveContact(c);
-  Object.assign(cap, { front: null, back: null, face: null, audio: null, warmth: 'warm', memo: '' });
+  Object.assign(cap, { front: null, back: null, face: null, audio: null, warmth: 'warm', memo: '', name: '', company: '', lastSavedId: c.id });
   cap.tags = new Set();
   toast(settings.apiKey ? t('cap.savedAI') : t('cap.saved'));
   renderCapture(); window.scrollTo(0, 0);
@@ -518,7 +540,7 @@ function renderContacts() {
   $('#view').innerHTML = `
   <div class="searchbar"><input id="q" type="search" placeholder="${esc(t('list.search'))}" value="${esc(ui.q)}"></div>
   <div class="chips" id="flt">
-    ${[['all', t('list.all')], ['hot', '🔥 ' + t('w.hot')], ['warm', '🌤 ' + t('w.warm')], ['cold', '❄️ ' + t('w.cold')], ['pending', t('list.pending')]].map(([k, lbl]) => `<button class="chip ${ui.f === k ? 'sel' : ''}" data-f="${k}">${lbl}</button>`).join('')}
+    ${[['all', t('list.all')], ['today', t('list.today')], ['hot', '🔥 ' + t('w.hot')], ['warm', '🌤 ' + t('w.warm')], ['cold', '❄️ ' + t('w.cold')], ['pending', t('list.pending')]].map(([k, lbl]) => `<button class="chip ${ui.f === k ? 'sel' : ''}" data-f="${k}">${lbl}</button>`).join('')}
     <select id="ev" class="chip-select"><option value="">${t('list.allEvents')}</option>${allEvents().map(e => `<option ${ui.ev === e ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>
   </div>
   <div id="list"></div>`;
@@ -534,26 +556,29 @@ function haystack(c) {
 }
 function renderContactList() {
   const box = $('#list'); if (!box) return;
-  const q = ui.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = ui.q.trim().toLowerCase().split(/\s+/).filter(Boolean), T = today();
   const list = S.contacts.filter(c =>
-    (ui.f === 'all' || (ui.f === 'pending' ? c.status !== 'done' : c.warmth === ui.f)) &&
+    (ui.f === 'all' || (ui.f === 'today' ? c.interactions.some(i => localDate(i.at) === T) : ui.f === 'pending' ? c.status !== 'done' : c.warmth === ui.f)) &&
     (!ui.ev || c.interactions.some(i => i.event === ui.ev)) &&
     (!q.length || (h => q.every(w => h.includes(w)))(haystack(c)))
   ).sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
   box.innerHTML = list.length ? list.map(contactRow).join('') :
     `<div class="empty">${S.contacts.length ? t('list.noMatch') : t('list.empty')}</div>`;
   hydrate(box);
+  $$('[data-qfu]', box).forEach(b => b.onclick = () => { const c = getC(b.dataset.qfu); if (c) followupModal(c); });
 }
 function contactRow(c) {
   const st = { pending: `<span class="badge">${t('st.pending')}</span>`, processing: `<span class="badge spin">${t('st.processing')}</span>`, error: `<span class="badge err">${t('st.error')}</span>` }[c.status] || '';
   const open = S.tasks.filter(tk => tk.contactId === c.id && !tk.done).length;
-  return `<a class="row-item" href="#contact/${c.id}">${avatar(c)}
+  const av = !c.name && c.cardImages[0] ? `<img class="avatar card-thumb" data-media="${c.cardImages[0]}" alt="">` : avatar(c);
+  return `<div class="row-wrap"><a class="row-item" href="#contact/${c.id}">${av}
     <div class="grow">
       <div class="title">${esc(displayName(c))} ${WARMTH_EMOJI[c.warmth] || ''} ${st}</div>
       <div class="sub">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
       ${c.memoryHook ? `<div class="hook">💡 ${esc(c.memoryHook)}</div>` : ''}
     </div>
-    <div class="meta">${esc(localDate(lastAt(c)).slice(5))}${open ? `<br><span class="badge">${t('list.todo', { n: open })}</span>` : ''}</div></a>`;
+    <div class="meta">${esc(localDate(lastAt(c)).slice(5))}${open ? `<br><span class="badge">${t('list.todo', { n: open })}</span>` : ''}</div></a>
+    <button class="quick-act" data-qfu="${c.id}" title="${esc(t('act.email'))}">✉️</button></div>`;
 }
 
 function interactionHTML(i) {
@@ -743,16 +768,68 @@ function renderTasks() {
     [t('tasks.upcoming'), open.filter(tk => tk.due && tk.due > T)], [t('tasks.nodate'), open.filter(tk => !tk.due)]];
   const todays = S.contacts.filter(c => c.interactions.some(i => localDate(i.at) === T));
   const hot = todays.filter(c => c.warmth === 'hot');
+  const deckList = todays.length ? todays : S.contacts.filter(c => c.warmth === 'hot').slice(0, 10);
   const cooling = S.contacts.filter(c => c.warmth === 'hot' && (Date.now() - new Date(lastAt(c))) / 864e5 > 45);
   $('#view').innerHTML = `
   <section class="card review"><h3>${t('tasks.review')}</h3>
     <p>${t('tasks.reviewBody', { n: todays.length, h: hot.length })}</p>
+    ${deckList.length ? `<div class="actions"><button id="start-deck" class="primary">${t('tasks.startDeck', { n: deckList.length })}</button></div>` : ''}
     ${hot.slice(0, 12).map(c => `<a class="mini" href="#contact/${c.id}">${esc(displayName(c))}<span>${esc(c.company || '')}</span></a>`).join('')}
   </section>
   ${cooling.length ? `<section class="card"><h3>${t('tasks.cooling')}</h3>${cooling.map(c => `<a class="mini" href="#contact/${c.id}">${esc(displayName(c))}<span>${esc(localDate(lastAt(c)))}</span></a>`).join('')}</section>` : ''}
   ${groups.filter(g => g[1].length).map(([h, l]) => `<h3 class="sec">${h} <span class="muted">${l.length}</span></h3><div class="card list">${l.map(tk => taskRow(tk, true)).join('')}</div>`).join('') || `<div class="empty">${t('tasks.empty')}</div>`}
   ${done.length ? `<details class="sec"><summary>${t('tasks.done', { n: done.length })}</summary><div class="card list">${done.slice(0, 50).map(tk => taskRow(tk, true)).join('')}</div></details>` : ''}`;
   bindTaskChecks($('#view'));
+  if ($('#start-deck')) $('#start-deck').onclick = () => reviewDeckModal(deckList);
+}
+
+function reviewDeckModal(list) {
+  let idx = 0;
+  function show() {
+    if (idx >= list.length) { closeModal(); toast(t('tasks.deckDone'), 3000); route(); return; }
+    const c = getC(list[idx].id) || list[idx];
+    const last = c.interactions[c.interactions.length - 1] || {};
+    const pic = c.cardImages[0] || c.facePhoto;
+    const m = openModal(`<h3>${t('tasks.deckTitle', { i: idx + 1, n: list.length })}</h3>
+      ${pic ? `<img class="deck-img" data-media="${pic}" alt="">` : ''}
+      <div class="hero" style="margin-bottom:10px"><div class="grow">
+        <h2 style="margin:0;font-size:18px">${esc(displayName(c))}</h2>
+        <div class="sub">${esc([c.title, c.company].filter(Boolean).join(' · '))}</div>
+      </div><a href="#contact/${c.id}" class="btn" id="dk-open">${t('act.edit')}</a></div>
+      ${c.memoryHook ? `<div class="hook big">💡 ${esc(c.memoryHook)}</div>` : ''}
+      ${(last.summary || last.memo) ? `<p class="small">${esc(last.summary || last.memo)}</p>` : ''}
+      <div class="seg" id="dk-w" style="margin-bottom:10px">${['hot', 'warm', 'cold'].map(k => `<button data-w="${k}" class="${c.warmth === k ? 'sel' : ''}">${WARMTH_EMOJI[k]} ${t('w.' + k)}</button>`).join('')}</div>
+      <div id="fu-out" class="pre muted">${t('fu.hint')}</div>
+      <div class="actions">
+        <button id="dk-gen" class="primary">${t('fu.gen')}</button>
+        <button id="dk-copy">${t('tasks.deckCopyNext')}</button>
+        <button id="dk-skip">${t('tasks.deckSkip')}</button>
+      </div>`);
+    $('#dk-open', m).onclick = () => closeModal();
+    $$('#dk-w button', m).forEach(b => b.onclick = async () => {
+      c.warmth = b.dataset.w; await saveContact(c);
+      $$('#dk-w button', m).forEach(x => x.classList.toggle('sel', x === b));
+    });
+    let generated = '';
+    $('#dk-gen', m).onclick = async () => {
+      const out = $('#fu-out', m), btn = $('#dk-gen', m);
+      out.textContent = t('fu.writing'); btn.disabled = true;
+      try {
+        generated = (await gemini([{ text: `Write a short, warm post-trade-show follow-up message (under 150 words, suitable for LINE/WhatsApp/Email) referencing what we discussed and proposing one clear next step. Match the contact's language (default ${dict()._aiLang}). Output only the message.\nMy background: ${settings.myProfile || '(not provided)'}\nContact: ${JSON.stringify(compact(c, true))}` }], false)).trim();
+        out.textContent = generated; out.classList.remove('muted');
+      } catch (e) { out.textContent = e.message; }
+      btn.disabled = false;
+    };
+    $('#dk-copy', m).onclick = async () => {
+      if (generated) navigator.clipboard.writeText(generated).catch(() => {});
+      const openTk = S.tasks.find(tk => tk.contactId === c.id && !tk.done);
+      if (openTk) { openTk.done = true; openTk.doneAt = new Date().toISOString(); await saveTask(openTk); }
+      toast(t('tasks.deckMarked', { name: displayName(c) }));
+      idx++; show();
+    };
+    $('#dk-skip', m).onclick = () => { idx++; show(); };
+  }
+  show();
 }
 
 /* =========================================================
@@ -805,8 +882,9 @@ function renderInsights() {
     <div id="ask-out" class="pre md"></div>
   </section>
   <section class="card"><h3>${t('ins.match')}</h3>
-    ${matches.length ? matches.map(m => `<div class="match"><a href="#contact/${m.a.id}">${esc(displayName(m.a))}</a> <span class="muted small">${esc(m.a.company)}</span> ${t('ins.needs')} <span class="chip need">${esc(m.need)}</span><br>
-      ↔ <a href="#contact/${m.b.id}">${esc(displayName(m.b))}</a> <span class="muted small">${esc(m.b.company)}</span> ${t('ins.offers')} <span class="chip offer">${esc(m.offer)}</span></div>`).join('')
+    ${matches.length ? matches.map((m, idx) => `<div class="match"><a href="#contact/${m.a.id}">${esc(displayName(m.a))}</a> <span class="muted small">${esc(m.a.company)}</span> ${t('ins.needs')} <span class="chip need">${esc(m.need)}</span><br>
+      ↔ <a href="#contact/${m.b.id}">${esc(displayName(m.b))}</a> <span class="muted small">${esc(m.b.company)}</span> ${t('ins.offers')} <span class="chip offer">${esc(m.offer)}</span>
+      <div class="match-act"><button data-intro="${idx}">${t('ins.introBtn')}</button></div></div>`).join('')
       : `<div class="muted small">${t('ins.noMatch')}</div>`}
   </section>
   ${bars(t('ins.byEvent'), countBy(C.flatMap(c => uniq(c.interactions.map(i => i.event || t('ins.unspecified'))))))}
@@ -833,51 +911,104 @@ Reply in ${dict()._aiLang}. Name specific people (Name + Company) with clear rea
   };
   $('#ask').onsubmit = e => { e.preventDefault(); ask(new FormData(e.target).get('q')); };
   $$('[data-q]').forEach(b => b.onclick = () => { $('#ask input').value = b.dataset.q; ask(b.dataset.q); });
+  $$('[data-intro]').forEach(b => b.onclick = () => introModal(matches[Number(b.dataset.intro)]));
+}
+
+function introModal(m) {
+  if (!m) return;
+  const CH = { chat: 'short LINE/WhatsApp/WeChat message (under 180 words)', email: 'email (line 1 "Subject: ...", blank line, then body)' };
+  const box = openModal(`<h3>${t('ins.introTitle')}</h3>
+    <p class="small"><b>${esc(displayName(m.a))}</b> (${esc(m.a.company)}) ↔ <b>${esc(displayName(m.b))}</b> (${esc(m.b.company)})</p>
+    <div class="seg" id="in-ch"><button data-ch="chat" class="sel">${t('fu.chat')}</button><button data-ch="email">${t('fu.email')}</button></div>
+    <div id="fu-out" class="pre muted">${t('ins.introHint')}</div>
+    <div class="actions"><button id="in-gen" class="primary">${t('fu.gen')}</button><button id="in-copy">${t('fu.copy')}</button></div>`);
+  let ch = 'chat';
+  $$('#in-ch button', box).forEach(b => b.onclick = () => { ch = b.dataset.ch; $$('#in-ch button', box).forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#in-gen', box).onclick = async () => {
+    const out = $('#fu-out', box), btn = $('#in-gen', box);
+    out.textContent = t('fu.writing'); btn.disabled = true;
+    try {
+      const text = (await gemini([{ text: `Write a warm, concise double-sided business introduction ${CH[ch]} introducing Person A and Person B whom I met at a trade show.
+Person A: ${displayName(m.a)}, ${m.a.title} at ${m.a.company} — looking for: ${m.need}
+Person B: ${displayName(m.b)}, ${m.b.title} at ${m.b.company} — offers: ${m.offer}
+My background: ${settings.myProfile || '(not provided)'}
+Reply in ${dict()._aiLang}. Output only the message.` }], false)).trim();
+      out.textContent = text; out.classList.remove('muted');
+    } catch (e) { out.textContent = e.message; }
+    btn.disabled = false;
+  };
+  $('#in-copy', box).onclick = () => navigator.clipboard.writeText($('#fu-out', box).textContent).then(() => toast(t('copied')), () => toast(t('copyFail')));
 }
 
 /* =========================================================
  * 視圖 5：設定 & 資料
  * ========================================================= */
 function renderSettings() {
+  const ss = Sync.state(), aiOn = !!settings.apiKey, gxOn = !!GExport.clientId();
+  const syncBadge = ss.user ? t('set.stOn') : ss.configured ? t('set.stWait') : t('set.stOff');
   $('#view').innerHTML = `
-  <section class="card sync-card" id="sync-card">${syncCardHTML()}</section>
-  <section class="card gexport-card" id="gx-card">${gexportCardHTML()}</section>
-  <section class="card"><h3>${t('set.ai')}</h3>
+  <section class="card"><h3>${t('set.overview')}</h3>
+    <div class="status-grid">
+      <button type="button" class="st-pill ${aiOn ? 'on' : ''}" data-jump="#sec-basic"><b>🤖 AI</b><span>${aiOn ? t('set.stOn') : t('set.stOff')}</span></button>
+      <button type="button" class="st-pill ${ss.user ? 'on' : ''}" data-jump="#fold-sync"><b>☁️ Sync</b><span>${syncBadge}</span></button>
+      <button type="button" class="st-pill ${gxOn ? 'on' : ''}" data-jump="#fold-gx"><b>📊 Google</b><span>${gxOn ? t('set.stOn') : t('set.stOff')}</span></button>
+    </div>
+  </section>
+  <section class="card" id="sec-basic"><h3>${t('set.basic')}</h3>
     <label class="field"><span>${t('set.uiLang')}</span><select id="s-uiLang">${Object.entries(LANGS).map(([k, lbl]) => `<option value="${k}" ${settings.uiLang === k ? 'selected' : ''}>${lbl}</option>`).join('')}</select></label>
     <label class="field"><span>Gemini API Key</span><input id="s-key" type="password" value="${esc(settings.apiKey)}" placeholder="AIza…" autocomplete="off"></label>
     <p class="muted small">${t('set.keyHint')}</p>
-    <label class="field"><span>${t('set.model')}</span>
-      <div class="inline" style="margin-top:0">
-        <input id="s-model" list="model-list" value="${esc(settings.model)}">
-        <button id="s-models" type="button" style="white-space:nowrap">${t('set.loadModels')}</button>
-      </div>
-      <datalist id="model-list">
-        <option value="gemini-flash-latest"></option>
-        <option value="gemini-3.8-flash"></option>
-        <option value="gemini-3.5-flash-lite"></option>
-        <option value="gemini-3.5-flash"></option>
-      </datalist>
-    </label>
-    <label class="field"><span>${t('set.voiceLang')}</span><select id="s-lang">${[['zh-TW', '繁體中文（台灣）'], ['zh-CN', '普通话（简体）'], ['yue-Hant-HK', '粵語'], ['en-US', 'English'], ['ja-JP', '日本語'], ['ko-KR', '한국어']].map(([v, l]) => `<option value="${v}" ${settings.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <button id="s-test">${t('set.test')}</button> <span id="s-test-out" class="small muted"></span>
+    <div class="actions"><button id="s-test">${t('set.test')}</button> <span id="s-test-out" class="small muted"></span></div>
+    <label class="field"><span>${t('set.profile')}</span><textarea id="s-profile" rows="3" placeholder="${esc(t('set.profilePh'))}">${esc(settings.myProfile)}</textarea></label>
   </section>
-  <section class="card"><h3>${t('set.profile')}</h3>
-    <textarea id="s-profile" rows="4" placeholder="${esc(t('set.profilePh'))}">${esc(settings.myProfile)}</textarea>
-  </section>
-  <section class="card"><h3>${t('set.data')}</h3>
-    <div class="actions">
-      <button id="s-csv">${t('set.csv')}</button>
-      <button id="s-json">${t('set.backup')}</button>
-      <label class="btn">${t('set.import')}<input id="s-import" type="file" accept=".json,application/json" hidden></label>
-      <button id="s-demo">${t('set.demo')}</button>
-      <button id="s-clear" class="danger">${t('set.clear')}</button>
+  <details class="card fold sync-card" id="fold-sync" ${(syncSent || ss.status === 'error' || (ss.configured && !ss.user)) ? 'open' : ''}>
+    <summary>${t('sync.title')} <span class="badge">${syncBadge}</span></summary>
+    <div class="fold-body" id="sync-card">${syncCardHTML()}</div>
+  </details>
+  <details class="card fold gexport-card" id="fold-gx">
+    <summary>${t('gx.title')} <span class="badge">${gxOn ? t('set.stOn') : t('set.stOff')}</span></summary>
+    <div class="fold-body" id="gx-card">${gexportCardHTML()}</div>
+  </details>
+  <details class="card fold" id="fold-ai">
+    <summary>${t('set.advAI')}</summary>
+    <div class="fold-body">
+      <label class="field"><span>${t('set.model')}</span>
+        <div class="inline" style="margin-top:0">
+          <input id="s-model" list="model-list" value="${esc(settings.model)}">
+          <button id="s-models" type="button" style="white-space:nowrap">${t('set.loadModels')}</button>
+        </div>
+        <datalist id="model-list">
+          <option value="gemini-flash-latest"></option>
+          <option value="gemini-3.8-flash"></option>
+          <option value="gemini-3.5-flash-lite"></option>
+          <option value="gemini-3.5-flash"></option>
+        </datalist>
+      </label>
+      <label class="field"><span>${t('set.voiceLang')}</span><select id="s-lang">${[['zh-TW', '繁體中文（台灣）'], ['zh-CN', '普通话（简体）'], ['yue-Hant-HK', '粵語'], ['en-US', 'English'], ['ja-JP', '日本語'], ['ko-KR', '한국어']].map(([v, l]) => `<option value="${v}" ${settings.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
-    <p class="muted small">${t('set.dataNote', { c: S.contacts.length, t: S.tasks.length })}</p>
-  </section>
+  </details>
+  <details class="card fold" id="fold-data">
+    <summary>${t('set.data')}</summary>
+    <div class="fold-body">
+      <div class="actions">
+        <button id="s-csv">${t('set.csv')}</button>
+        <button id="s-json">${t('set.backup')}</button>
+        <label class="btn">${t('set.import')}<input id="s-import" type="file" accept=".json,application/json" hidden></label>
+        <button id="s-demo">${t('set.demo')}</button>
+        <button id="s-clear" class="danger">${t('set.clear')}</button>
+      </div>
+      <p class="muted small">${t('set.dataNote', { c: S.contacts.length, t: S.tasks.length })}</p>
+    </div>
+  </details>
   <section class="card"><h3>${t('set.privacy')}</h3>
     <p class="muted small">${t('set.privacyBody')}</p>
   </section>
   <p class="center muted small">${t('set.about')}</p>`;
+  $$('[data-jump]').forEach(b => b.onclick = () => {
+    const el = $(b.dataset.jump); if (!el) return;
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 
   const save = () => {
     const prevLang = settings.uiLang, prevProfile = settings.myProfile, prevModel = settings.model;
@@ -937,8 +1068,7 @@ function renderSettings() {
 function gexportCardHTML() {
   const cid = GExport.clientId();
   const hasCfg = !!((window.EXPOTIST_CONFIG || {}).googleClientId || '').trim();
-  return `<h3>${t('gx.title')}</h3>
-    <p class="muted small">${t('gx.desc')}</p>
+  return `<p class="muted small">${t('gx.desc')}</p>
     ${!hasCfg ? `<label class="field"><span>${t('gx.clientId')}</span><input id="gx-cid" value="${esc(settings.googleClientId || '')}" placeholder="123456789-xxxx.apps.googleusercontent.com" autocomplete="off"></label>` : ''}
     <div class="actions">
       <button id="gx-all" class="primary">${t('gx.btnAll')}</button>
@@ -979,10 +1109,9 @@ function bindGExportCard() {
 let syncEmail = '', syncSent = false;
 function syncCardHTML() {
   const s = Sync.state();
-  const head = `<h3>${t('sync.title')}</h3>`;
   if (!s.configured) {
     const c = Sync.cfg();
-    return `${head}<p class="muted small">${t('sync.desc')}</p>
+    return `<p class="muted small">${t('sync.desc')}</p>
       <label class="field"><span>${t('sync.url')}</span><input id="sy-url" value="${esc(c.url)}" placeholder="https://xxxx.supabase.co" autocomplete="off"></label>
       <label class="field"><span>${t('sync.key')}</span><input id="sy-key" value="${esc(c.key)}" placeholder="eyJhbGciOi… / sb_publishable_…" autocomplete="off"></label>
       <button id="sy-save" class="primary">${t('sync.saveCfg')}</button>
@@ -990,14 +1119,14 @@ function syncCardHTML() {
   }
   const stLine = `<p class="small" id="sync-status">${syncStatusText(s)}</p>`;
   if (!s.user) {
-    return `${head}${stLine}
+    return `${stLine}
       <label class="field"><span>${t('sync.email')}</span><input id="sy-email" type="email" value="${esc(syncEmail)}" placeholder="you@example.com" autocomplete="email"></label>
       <div class="actions"><button id="sy-send" class="primary">${t('sync.sendLink')}</button></div>
       ${syncSent ? `<p class="alert info">${t('sync.sent')}</p>
       <div class="inline"><input id="sy-code" inputmode="numeric" placeholder="${esc(t('sync.code'))}" maxlength="10"><button id="sy-verify">${t('sync.verify')}</button></div>` : ''}
       <div class="actions"><button id="sy-reset" class="danger">${t('sync.reset')}</button></div>`;
   }
-  return `${head}<p><b>${t('sync.signedIn', { email: esc(s.user.email || '') })}</b></p>${stLine}
+  return `<p><b>${t('sync.signedIn', { email: esc(s.user.email || '') })}</b></p>${stLine}
     <div class="actions">
       <button id="sy-now" class="primary">${t('sync.now')}</button>
       <button id="sy-share">${t('sync.share')}</button>
@@ -1157,5 +1286,5 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=4').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=5').catch(() => {});
 })();
