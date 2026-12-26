@@ -38,6 +38,7 @@ const ICONS = {
   trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  merge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
   spark: '<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>',
 };
 const ic = name => `<svg class="ic" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
@@ -323,6 +324,24 @@ async function processContact(id, force = false) {
   refresh();
 }
 
+async function mergeInto(dst, src) {
+  dst.interactions = [...dst.interactions, ...src.interactions].sort((a, b) => a.at.localeCompare(b.at));
+  dst.cardImages = uniq([...dst.cardImages, ...src.cardImages]);
+  dst.facePhoto = dst.facePhoto || src.facePhoto;
+  for (const k of ['name', 'title', 'company', 'website', 'address', 'wechat', 'industry', 'companySummary', 'memoryHook']) {
+    if (src[k]) dst[k] = dst[k] || src[k];
+  }
+  if (src.title && src.title !== dst.title && lastAt(src) > lastAt(dst)) dst.title = src.title;
+  dst.phones = uniq([...dst.phones, ...src.phones]);
+  dst.emails = uniq([...dst.emails, ...src.emails]);
+  dst.tags = uniq([...dst.tags, ...src.tags]);
+  if (src.warmth === 'hot') dst.warmth = 'hot';
+  if (src.score && (!dst.score || src.score > dst.score)) dst.score = src.score;
+  for (const tk of S.tasks.filter(x => x.contactId === src.id)) { tk.contactId = dst.id; await saveTask(tk); }
+  await saveContact(dst);
+  await deleteContact(src.id, true);
+}
+
 async function mergeDuplicates(c) {
   const norm = p => String(p).replace(/\D/g, '').slice(-9);
   const lc = a => a.map(x => x.toLowerCase());
@@ -331,17 +350,7 @@ async function mergeDuplicates(c) {
     c.phones.some(p => norm(p).length >= 7 && o.phones.some(q => norm(q) === norm(p))) ||
     (c.name && c.company && o.name === c.name && o.company === c.company)));
   if (!dup) return;
-  dup.interactions = [...dup.interactions, ...c.interactions].sort((a, b) => a.at.localeCompare(b.at));
-  dup.cardImages = uniq([...dup.cardImages, ...c.cardImages]);
-  dup.facePhoto = dup.facePhoto || c.facePhoto;
-  for (const k of ['title', 'company', 'website', 'address', 'wechat', 'industry', 'companySummary']) if (c[k]) dup[k] = dup[k] || c[k];
-  if (c.title && c.title !== dup.title) dup.title = c.title;
-  dup.phones = uniq([...dup.phones, ...c.phones]); dup.emails = uniq([...dup.emails, ...c.emails]);
-  dup.tags = uniq([...dup.tags, ...c.tags]);
-  if (c.warmth === 'hot') dup.warmth = 'hot';
-  for (const tk of S.tasks.filter(x => x.contactId === c.id)) { tk.contactId = dup.id; await saveTask(tk); }
-  await saveContact(dup);
-  await deleteContact(c.id, true);
+  await mergeInto(dup, c);
   toast(t('ai.merge', { name: dup.name }), 3500);
   if (location.hash === '#contact/' + c.id) location.hash = '#contact/' + dup.id;
 }
@@ -616,7 +625,8 @@ function contactRow(c) {
 function interactionHTML(i) {
   const chips = (a, cls) => `<div class="chips small">${a.map(x => `<span class="chip ${cls}">${esc(x)}</span>`).join('')}</div>`;
   return `<div class="tl-item">
-    <div class="tl-head">${esc(fmtDate(i.at))} · ${esc(i.event || t('tl.noEvent'))}${i.booth ? ' · ' + esc(i.booth) : ''}</div>
+    <div class="tl-head"><span>${esc(fmtDate(i.at))} · ${esc(i.event || t('tl.noEvent'))}${i.booth ? ' · ' + esc(i.booth) : ''}</span>
+      <button type="button" class="tl-edit" data-ix-edit="${esc(i.id)}">${ic('edit')} ${t('tl.edit')}</button></div>
     ${i.summary ? `<p>${esc(i.summary)}</p>` : ''}
     ${i.business ? `<div class="kv"><b>${t('tl.business')}</b><span>${esc(i.business)}</span></div>` : ''}
     ${i.needs.length ? `<div class="kv"><b>${t('tl.needs')}</b>${chips(i.needs, 'need')}</div>` : ''}
@@ -675,6 +685,7 @@ function renderContact(id) {
     <button data-act="edit">${ic('edit')} ${t('act.edit')}</button>
     <button data-act="ai">${ic('spark')} ${t('act.ai')}</button>
     <button data-act="vcf">${ic('card')} ${t('act.vcf')}</button>
+    <button data-act="merge">${ic('merge')} ${t('act.merge')}</button>
     <button data-act="del" class="danger" title="${esc(t('act.del'))}">${ic('trash')}</button>
   </div>
   ${(c.cardImages.length || c.facePhoto) ? `<div class="gallery">${[...c.cardImages, c.facePhoto].filter(Boolean).map(m => `<img data-media="${m}" data-zoom alt="">`).join('')}</div>` : ''}
@@ -699,9 +710,77 @@ function renderContact(id) {
     note: () => noteModal(c),
     ai: () => { if (!settings.apiKey) return toast(t('d.needKey')); processContact(id, true); },
     vcf: () => vcard(c),
+    merge: () => mergeContactModal(c),
     del: async () => { if (confirm(t('d.delConfirm', { name: displayName(c) }))) { await deleteContact(id); location.hash = '#contacts'; } },
   };
   $$('[data-act]').forEach(b => b.onclick = acts[b.dataset.act]);
+  $$('[data-ix-edit]').forEach(b => b.onclick = () => {
+    const ix = c.interactions.find(x => x.id === b.dataset.ixEdit);
+    if (ix) editInteractionModal(c, ix);
+  });
+}
+
+function editInteractionModal(c, ix) {
+  const evs = allEvents();
+  const m = openModal(`<h3>${t('tl.editTitle')}</h3><form id="ixf">
+    <label class="field"><span>${t('note.event')}</span>
+      <input name="event" list="ix-ev-list" value="${esc(ix.event || '')}" placeholder="${esc(t('cap.eventPh'))}">
+      <datalist id="ix-ev-list">${evs.map(e => `<option value="${esc(e)}"></option>`).join('')}</datalist>
+    </label>
+    <label class="field"><span>${t('cap.booth')}</span><input name="booth" value="${esc(ix.booth || '')}" placeholder="${esc(t('cap.boothPh'))}"></label>
+    <label class="field"><span>${t('tl.summary')}</span><textarea name="summary" rows="3">${esc(ix.summary || '')}</textarea></label>
+    <label class="field"><span>${t('tl.memo')}</span><textarea name="memo" rows="3">${esc(ix.memo || '')}</textarea></label>
+    <div class="actions">
+      <button type="submit" class="primary grow">${t('save')}</button>
+      ${c.interactions.length > 1 ? `<button type="button" id="ix-del" class="danger">${ic('trash')} ${t('act.del')}</button>` : ''}
+    </div>
+  </form>`);
+  $('#ixf', m).onsubmit = async e => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    ix.event = String(fd.get('event') || '').trim();
+    ix.booth = String(fd.get('booth') || '').trim();
+    ix.summary = String(fd.get('summary') || '').trim();
+    ix.memo = String(fd.get('memo') || '').trim();
+    await saveContact(c); closeModal(); toast(t('set.saved')); route();
+  };
+  if ($('#ix-del', m)) $('#ix-del', m).onclick = async () => {
+    if (!confirm(t('tl.delConfirm'))) return;
+    c.interactions = c.interactions.filter(x => x.id !== ix.id);
+    await saveContact(c); closeModal(); route();
+  };
+}
+
+function mergeContactModal(dst) {
+  const others = S.contacts.filter(o => o.id !== dst.id).sort((a, b) => {
+    const score = o => (dst.name && o.name === dst.name ? 4 : 0) + (dst.company && o.company === dst.company ? 2 : 0);
+    return score(b) - score(a) || lastAt(b).localeCompare(lastAt(a));
+  });
+  const m = openModal(`<h3>${t('merge.title')}</h3>
+    <p class="muted small">${t('merge.desc', { name: esc(displayName(dst)) })}</p>
+    <input id="mg-q" type="search" placeholder="${esc(t('merge.search'))}" style="margin-bottom:10px">
+    <div id="mg-list"></div>`);
+  function draw() {
+    const q = ($('#mg-q', m).value || '').trim().toLowerCase();
+    const list = others.filter(o => !q || haystack(o).includes(q));
+    const box = $('#mg-list', m);
+    box.innerHTML = list.length ? list.slice(0, 40).map(o => `<div class="ev-row">
+      <div class="grow">
+        <div class="ev-name">${esc(displayName(o))} ${prioBadge(o.warmth)}</div>
+        <div class="small muted">${esc([o.title, o.company].filter(Boolean).join(' · '))}</div>
+      </div>
+      <div class="ev-acts"><button type="button" data-mg="${o.id}">${t('merge.btn')}</button></div>
+    </div>`).join('') : `<p class="muted small">${t('merge.none')}</p>`;
+    $$('[data-mg]', box).forEach(b => b.onclick = async () => {
+      const src = getC(b.dataset.mg); if (!src) return;
+      if (!confirm(t('merge.confirm', { src: displayName(src), dst: displayName(dst) }))) return;
+      await mergeInto(dst, src);
+      closeModal();
+      toast(t('merge.done', { src: displayName(src), dst: displayName(dst) }), 3500);
+      route();
+    });
+  }
+  $('#mg-q', m).oninput = draw;
+  draw();
 }
 
 /* ---------- 彈窗 ---------- */
@@ -1342,7 +1421,7 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.2').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.4').catch(() => {});
 })();
 
 /* ---------- 展會管理彈窗（切換 / 新增 / 批次重新命名） ---------- */
