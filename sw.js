@@ -1,6 +1,6 @@
 // 離線快取：展館網路差時 App 仍可開啟並採集（AI 與雲端同步會在恢復網路後自動進行）
-const CACHE = 'expotist-v5';
-const SHELL = ['./', './index.html', './styles.css?v=5', './i18n.js?v=5', './config.js?v=5', './sync.js?v=5', './gexport.js?v=5', './app.js?v=5', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'expotist-v6.1';
+const SHELL = ['./', './index.html', './styles.css?v=6.1', './i18n.js?v=6.1', './config.js?v=6.1', './sync.js?v=6.1', './gexport.js?v=6.1', './app.js?v=6.1', './manifest.webmanifest', './icon.svg'];
 const CDN = 'https://cdn.jsdelivr.net';
 
 self.addEventListener('install', e => {

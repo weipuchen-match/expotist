@@ -27,7 +27,10 @@ drop trigger if exists records_touch on public.records;
 create trigger records_touch before insert or update on public.records
 for each row execute function public.records_touch();
 
--- 2) 資料列安全性：每個人只能讀寫自己的資料
+-- 2) 權限與資料列安全性（RLS）：授權 authenticated 角色，且每人只能讀寫自己的資料
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.records to authenticated;
+
 alter table public.records enable row level security;
 drop policy if exists "records_own" on public.records;
 create policy "records_own" on public.records
