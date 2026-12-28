@@ -250,5 +250,16 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-
   background: #0f172a; color: #fff; padding: 10px 18px; border-radius: 99px; font-size: 14px; z-index: 30; transition: .25s; pointer-events: none; max-width: 90vw; text-align: center; box-shadow: 0 6px 20px rgba(15,23,42,.2); }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* 登入閘門（未登入時全螢幕遮蔽） */
+.auth-gate { position: fixed; inset: 0; z-index: 40; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }
+.auth-card { width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 28px 22px; box-shadow: 0 12px 40px rgba(15,23,42,.08); }
+.auth-head { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 18px; }
+.auth-head img { width: 52px; height: 52px; margin-bottom: 10px; }
+.auth-head h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: #0b1120; }
+.auth-head small { font-size: 10px; letter-spacing: .16em; color: var(--muted); font-weight: 600; margin-top: 2px; }
+.auth-head p { margin: 10px 0 0; font-size: 13.5px; color: var(--muted); }
+.auth-top { display: flex; justify-content: flex-end; margin: -12px -6px 6px 0; }
+body.gated .topbar, body.gated main, body.gated .tabbar, body.gated .save-dock { display: none !important; }
+
 @media (min-width: 760px) { .modal { align-items: center; } .modal-card { border-radius: 18px; } }
 @media (max-width: 420px) { .kpi b { font-size: 18px; } .grid2 { grid-template-columns: 1fr 1fr; } .brand-text small { display: none; } }

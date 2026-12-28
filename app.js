@@ -234,6 +234,7 @@ async function gemini(parts, json = true) {
     });
     const d = await r.json().catch(() => ({}));
     if (d && d.quota) aiQuota = d.quota;
+    if (r.status === 404) throw new Error(t('proxy.notFound'));
     if (!r.ok) throw new Error(d.error ? `${d.error}${d.detail ? ': ' + d.detail : ''}` : `Proxy ${r.status}`);
     text = String(d.text || '');
   } else {
@@ -1194,6 +1195,7 @@ function renderSettings() {
           body: JSON.stringify({ action: 'models' }),
         });
         const d = await r.json().catch(() => ({}));
+        if (r.status === 404) throw new Error(t('proxy.notFound'));
         if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
         ms = Array.isArray(d.models) ? d.models : [];
       } else {
@@ -1309,6 +1311,7 @@ function syncCardHTML() {
       <button id="sy-now" class="primary">${t('sync.now')}</button>
       <button id="sy-share">${t('sync.share')}</button>
       <button id="sy-out">${t('sync.signOut')}</button>
+      <button id="sy-wipe" class="danger">${t('sync.signOutWipe')}</button>
     </div>`;
 }
 function syncStatusText(s = Sync.state()) {
@@ -1360,7 +1363,19 @@ function bindSyncCard() {
   on('#sy-reset', () => { if (confirm(t('sync.resetConfirm'))) { Sync.resetConfig(); location.reload(); } });
   on('#sy-now', () => Sync.syncNow());
   on('#sy-share', () => navigator.clipboard.writeText(Sync.shareLink()).then(() => toast(t('sync.shareDone'), 6000), () => prompt('Link', Sync.shareLink())));
-  on('#sy-out', async () => { await Sync.signOut(); rerenderSyncCard(); });
+  on('#sy-out', async () => { await Sync.signOut(); rerenderSyncCard(); updateGate(); });
+  on('#sy-wipe', async () => {
+    if (!confirm(t('sync.wipeConfirm'))) return;
+    await Promise.all(['contacts', 'tasks', 'media'].map(s => DB.clear(s)));
+    S.contacts = []; S.tasks = []; urlCache.clear();
+    Object.assign(settings, { apiKey: '', myProfile: '', event: '', googleClientId: '', googleSheetId: '', googleSheetUrl: '', gdriveFolderUrl: '', gexportAt: '', prefsAt: '' });
+    localStorage.removeItem(SETTINGS_KEY);
+    Sync.clearLocalState();
+    aiQuota = null;
+    await Sync.signOut();
+    toast(t('set.cleared'));
+    updateGate();
+  });
 }
 function rerenderSyncCard() {
   const box = $('#sync-card'); if (!box) return;
@@ -1452,9 +1467,10 @@ async function loadDemo() {
   S.contacts = cs.map(normContact).map(c => (c.status === 'processing' ? Object.assign(c, { status: 'pending' }) : c));
   S.tasks = ts;
   applyLang();
-  // 雲端同步
+  // 雲端同步與登入閘門
   Sync.on(() => {
     updateTop();
+    updateGate();
     const st = $('#sync-status');
     const card = $('#sync-card');
     if (card && (!st || card.dataset.user !== String(!!Sync.state().user))) { rerenderSyncCard(); card.dataset.user = String(!!Sync.state().user); }
@@ -1466,7 +1482,7 @@ async function loadDemo() {
   if (authReturn) {
     await Sync.init();
     history.replaceState(null, '', location.pathname + '#settings');
-  } else Sync.init();
+  } else await Sync.init();
   window.addEventListener('hashchange', route);
   window.addEventListener('online', () => { updateTop(); processQueue(); Sync.syncNow(); });
   window.addEventListener('offline', updateTop);
@@ -1479,9 +1495,93 @@ async function loadDemo() {
     saveSettings(); applyLang(); route();
   };
   route();
+  updateGate();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.0').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.1').catch(() => {});
 })();
+
+/* ---------- 登入閘門（僅在已設定雲端且未登入時鎖定介面） ---------- */
+let gateRendered = '';
+function updateGate() {
+  const gate = $('#auth-gate');
+  if (!gate) return;
+  const ss = Sync.state();
+  const locked = ss.configured && !ss.user;
+  document.body.classList.toggle('gated', locked);
+  gate.classList.toggle('hidden', !locked);
+  if (!locked) { gateRendered = ''; return; }
+  const key = `${settings.uiLang}|${ss.status}|${syncSent}|${ss.error}`;
+  if (gateRendered === key && gate.innerHTML) return;
+  gateRendered = key;
+  const langLabel = { 'zh-TW': '繁', en: 'EN', 'zh-CN': '简' }[settings.uiLang] || '繁';
+  if (ss.status === 'loading') {
+    gate.innerHTML = `<div class="auth-card"><div class="auth-head">
+      <img src="icon.svg" alt="expotist"><h1>${t('gate.title')}</h1><small>${t('gate.sub')}</small>
+      <p>${t('gate.loading')}</p></div></div>`;
+    return;
+  }
+  gate.innerHTML = `<div class="auth-card">
+    <div class="auth-top"><button type="button" id="gt-lang" class="lang-btn">${langLabel}</button></div>
+    <div class="auth-head">
+      <img src="icon.svg" alt="expotist"><h1>${t('gate.title')}</h1><small>${t('gate.sub')}</small>
+      <p>${t('gate.desc')}</p>
+    </div>
+    ${ss.status === 'error' ? `<div class="alert">${esc(String(ss.error).slice(0, 160))}</div>` : ''}
+    <form id="gt-form">
+      <label class="field"><span>${t('sync.email')}</span><input id="gt-email" type="email" value="${esc(syncEmail)}" placeholder="you@example.com" autocomplete="email" required></label>
+      <label class="field"><span>${t('sync.pw')}</span><input id="gt-pw" type="password" placeholder="••••••" autocomplete="current-password"></label>
+      <div class="actions">
+        <button type="submit" id="gt-login" class="primary grow">${t('sync.loginPw')}</button>
+        <button type="button" id="gt-reg">${t('sync.regPw')}</button>
+      </div>
+    </form>
+    ${syncSent ? `<p class="alert info">${t('sync.sent')}</p>
+      <div class="inline"><input id="gt-code" inputmode="numeric" placeholder="${esc(t('sync.code'))}" maxlength="10"><button type="button" id="gt-verify">${t('sync.verify')}</button></div>` : ''}
+    <div class="actions" style="margin-top:8px;justify-content:space-between">
+      <button type="button" id="gt-otp" style="font-size:12.5px">${t('sync.sendLink')}</button>
+      <button type="button" id="gt-reset" class="danger" style="font-size:12.5px">${t('gate.reset')}</button>
+    </div>
+    <p class="muted small center" style="margin:14px 0 0">${t('gate.offlineNote')}</p>
+  </div>`;
+  $('#gt-lang', gate).onclick = () => {
+    const order = ['zh-TW', 'en', 'zh-CN'];
+    settings.uiLang = order[(order.indexOf(settings.uiLang) + 1) % order.length];
+    settings.lang = dict()._voice;
+    saveSettings(); applyLang(); gateRendered = ''; updateGate();
+  };
+  $('#gt-form', gate).onsubmit = async e => {
+    e.preventDefault();
+    syncEmail = $('#gt-email', gate).value.trim();
+    const pw = $('#gt-pw', gate).value;
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail) || pw.length < 6) return toast(t('sync.pw'));
+    const b = $('#gt-login', gate); b.disabled = true;
+    try { await Sync.signInPw(syncEmail, pw); toast(t('sync.st.idle')); }
+    catch (err) { toast(err.message, 5000); b.disabled = false; }
+  };
+  $('#gt-reg', gate).onclick = async () => {
+    syncEmail = $('#gt-email', gate).value.trim();
+    const pw = $('#gt-pw', gate).value;
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail) || pw.length < 6) return toast(t('sync.pw'));
+    const b = $('#gt-reg', gate); b.disabled = true;
+    try {
+      const signedIn = await Sync.signUpPw(syncEmail, pw);
+      if (!signedIn) toast(t('sync.needConfirm'), 6000);
+    } catch (err) { toast(err.message, 5000); b.disabled = false; }
+  };
+  $('#gt-otp', gate).onclick = async () => {
+    syncEmail = $('#gt-email', gate).value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(syncEmail)) return toast(t('sync.email') + ' ❌');
+    const b = $('#gt-otp', gate); b.disabled = true;
+    try { await Sync.signIn(syncEmail); syncSent = true; gateRendered = ''; updateGate(); }
+    catch (err) { toast('❌ ' + err.message, 5000); b.disabled = false; }
+  };
+  if ($('#gt-verify', gate)) $('#gt-verify', gate).onclick = async () => {
+    const code = $('#gt-code', gate).value.trim(); if (!code) return;
+    try { await Sync.verify(syncEmail, code); syncSent = false; toast('✅'); }
+    catch (err) { toast('❌ ' + err.message, 5000); }
+  };
+  $('#gt-reset', gate).onclick = () => { if (confirm(t('sync.resetConfirm'))) { Sync.resetConfig(); location.reload(); } };
+}
 
 /* ---------- 展會管理彈窗（切換 / 新增 / 批次重新命名） ---------- */
 function eventManagerModal() {
