@@ -56,10 +56,11 @@ async function clearDemoData() {
 /* ---------- 設定與多語系 ---------- */
 const SETTINGS_KEY = 'expotist.settings';
 const settings = Object.assign(
-  { apiKey: '', model: 'gemini-flash-latest', event: '', uiLang: 'zh-TW', lang: 'zh-TW', myProfile: '', useProxy: (window.EXPOTIST_CONFIG || {}).useProxy !== false },
+  { apiKey: '', model: 'gemini-flash-latest', event: '', uiLang: 'zh-TW', lang: 'zh-TW', myProfile: '', useProxy: (window.EXPOTIST_CONFIG || {}).useProxy !== false, useOcr: true },
   JSON.parse(localStorage.getItem(SETTINGS_KEY) || localStorage.getItem('cardlink.settings') || '{}'));
 if (settings.model === 'gemini-2.5-flash') settings.model = 'gemini-flash-latest';
 if (typeof settings.useProxy !== 'boolean') settings.useProxy = (window.EXPOTIST_CONFIG || {}).useProxy !== false;
+if (typeof settings.useOcr !== 'boolean') settings.useOcr = true;
 if (!I18N[settings.uiLang]) settings.uiLang = 'zh-TW';
 // 僅允許 http/https 連結，防止 javascript: 等惡意協定
 const safeUrl = u => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };
@@ -198,7 +199,7 @@ function hydrate(root = document) {
 const b64 = blob => new Promise((res, rej) => {
   const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob);
 });
-async function compress(file, max = 1600, q = 0.85) {
+async function compress(file, max = 1200, q = 0.72) {
   try {
     const img = await createImageBitmap(file);
     const s = Math.min(1, max / Math.max(img.width, img.height));
@@ -300,20 +301,54 @@ async function processQueue() {
   } finally { busy = false; updateTop(); }
 }
 
-async function processContact(id, force = false) {
+async function processContact(id, force = false, skipOcr = false) {
   let c = getC(id); if (!c) return;
   c.status = 'processing'; c.error = '';
   await saveContact(c); refresh();
   try {
     const it = c.interactions[c.interactions.length - 1] || {};
-    const parts = [{ text: extractPrompt(c, it) }];
+    const imgBlobs = [];
     for (const mid of c.cardImages) {
-      const m = await DB.get('media', mid);
-      if (m) parts.push({ inline_data: { mime_type: m.blob.type || 'image/jpeg', data: await b64(m.blob) } });
+      let m = await DB.get('media', mid);
+      if (!m) { const b = await Sync.download(mid); if (b) m = { blob: b }; }
+      if (m && m.blob) imgBlobs.push(m.blob);
     }
+
+    // Step 1: 先用開源 Tesseract.js OCR 讀文字 + 正規表示式零成本擷取 Email/電話/網址（skipOcr=true 時跳過，直接交給 AI 視覺模型）
+    let ocrResult = { text: '', confidence: 0, basics: { emails: [], phones: [], website: '' }, ok: false };
+    if (!skipOcr && settings.useOcr && imgBlobs.length && typeof LocalOCR !== 'undefined') {
+      try {
+        ocrResult = await LocalOCR.recognizeBlobs(imgBlobs, settings.uiLang);
+        if (ocrResult.text) {
+          c.ocrText = ocrResult.text;
+          c.ocrConf = ocrResult.confidence || 0;
+          if (!c.emails.length && ocrResult.basics.emails.length) c.emails = ocrResult.basics.emails;
+          if (!c.phones.length && ocrResult.basics.phones.length) c.phones = ocrResult.basics.phones;
+          if (!c.website && ocrResult.basics.website) c.website = ocrResult.basics.website;
+          await saveContact(c);
+        }
+      } catch {
+        ocrResult = { text: '', confidence: 0, basics: { emails: [], phones: [], website: '' }, ok: false };
+      }
+    }
+
+    // Step 2: 混合省流量送 AI — OCR 文字完整時「只傳極小純文字」，不傳圖片！
+    const parts = [{ text: extractPrompt(c, it) }];
+    if (ocrResult.ok) {
+      parts.push({ text: `\n\nPre-extracted business card text (open-source OCR):\n${ocrResult.text}\nRegex hints: ${JSON.stringify(ocrResult.basics)}` });
+    } else {
+      for (const blob of imgBlobs) {
+        const small = await compress(blob, 1024, 0.68);
+        parts.push({ inline_data: { mime_type: small.type || 'image/jpeg', data: await b64(small) } });
+      }
+      if (ocrResult.text) {
+        parts.push({ text: `\n\nPartial OCR text (image also attached for accuracy):\n${ocrResult.text}` });
+      }
+    }
+
     if (it.audioId && (it.memo || '').trim().length < 15) {
       const m = await DB.get('media', it.audioId);
-      if (m) {
+      if (m && m.blob && m.blob.size < 3 * 1024 * 1024) {
         parts.push({ text: 'Voice memo recorded right after our conversation:' });
         parts.push({ inline_data: { mime_type: (m.blob.type || 'audio/webm').split(';')[0], data: await b64(m.blob) } });
       }
@@ -710,6 +745,7 @@ function renderContact(id) {
     <button data-act="note">${ic('plus')} ${t('act.note')}</button>
     <button data-act="edit">${ic('edit')} ${t('act.edit')}</button>
     <button data-act="ai">${ic('spark')} ${t('act.ai')}</button>
+    ${c.cardImages.length ? `<button data-act="vision">${ic('card')} ${t('act.vision')}</button>` : ''}
     <button data-act="vcf">${ic('card')} ${t('act.vcf')}</button>
     <button data-act="merge">${ic('merge')} ${t('act.merge')}</button>
     <button data-act="del" class="danger" title="${esc(t('act.del'))}">${ic('trash')}</button>
@@ -734,7 +770,8 @@ function renderContact(id) {
     edit: () => editContact(c),
     email: () => followupModal(c),
     note: () => noteModal(c),
-    ai: () => { if (!aiReady()) return toast(t('d.needKey')); processContact(id, true); },
+    ai: () => { if (!aiReady()) return toast(t('d.needKey')); processContact(id, true, false); },
+    vision: () => { if (!aiReady()) return toast(t('d.needKey')); processContact(id, true, true); },
     vcf: () => vcard(c),
     merge: () => mergeContactModal(c),
     del: async () => { if (confirm(t('d.delConfirm', { name: displayName(c) }))) { await deleteContact(id); location.hash = '#contacts'; } },
@@ -1113,6 +1150,10 @@ function renderSettings() {
         <input id="s-useProxy" type="checkbox" ${settings.useProxy ? 'checked' : ''}>
         <div class="grow"><div>${t('set.useProxyToggle')}</div><div class="small muted">SECURITY_SETUP.md</div></div>
       </label>
+      <label class="task" style="padding-top:0;border-bottom:1px solid var(--line);margin-bottom:10px">
+        <input id="s-useOcr" type="checkbox" ${settings.useOcr ? 'checked' : ''}>
+        <div class="grow"><div>${t('set.useOcrToggle')}</div><div class="small muted">${t('set.useOcrHint')}</div></div>
+      </label>
       <label class="field"><span>${t('set.model')}</span>
         <div class="inline" style="margin-top:0">
           <input id="s-model" list="model-list" value="${esc(settings.model)}">
@@ -1171,6 +1212,7 @@ function renderSettings() {
     const prevLang = settings.uiLang, prevProfile = settings.myProfile, prevModel = settings.model, prevProxy = settings.useProxy;
     settings.uiLang = $('#s-uiLang').value;
     settings.useProxy = $('#s-useProxy').checked;
+    settings.useOcr = $('#s-useOcr').checked;
     settings.apiKey = $('#s-key').value.trim();
     settings.model = $('#s-model').value.trim() || 'gemini-flash-latest';
     settings.lang = $('#s-lang').value;
@@ -1180,7 +1222,7 @@ function renderSettings() {
     applyLang(); updateTop();
     if (settings.uiLang !== prevLang || settings.useProxy !== prevProxy) renderSettings();
   };
-  $$('#s-uiLang,#s-useProxy,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
+  $$('#s-uiLang,#s-useProxy,#s-useOcr,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
   $('#s-models').onclick = async () => {
     save();
     const o = $('#s-test-out'); o.textContent = t('set.testing');
@@ -1497,7 +1539,7 @@ async function loadDemo() {
   route();
   updateGate();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.1').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.3').catch(() => {});
 })();
 
 /* ---------- 登入閘門（僅在已設定雲端且未登入時鎖定介面） ---------- */

@@ -18,15 +18,29 @@ const MAX_PARTS = 12;
 const MAX_TEXT_CHARS = 120_000;
 const ALLOWED_MIME_PREFIXES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/aac', 'audio/flac'];
 
+function normalizeOrigin(raw: string): string {
+  const s = raw.trim();
+  if (!s) return '';
+  try {
+    return new URL(s).origin.toLowerCase();
+  } catch {
+    return s.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
 function getEnvList(name: string, fallback: string[] = []): string[] {
   const raw = (Deno.env.get(name) || '').trim();
   if (!raw) return fallback;
-  return raw.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+  return raw.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function getAllowedOrigins(): string[] {
+  return getEnvList('ALLOWED_ORIGINS').map(normalizeOrigin).filter(Boolean);
 }
 
 function corsHeaders(req: Request): Headers {
-  const origin = (req.headers.get('origin') || '').replace(/\/+$/, '');
-  const allowed = getEnvList('ALLOWED_ORIGINS');
+  const origin = normalizeOrigin(req.headers.get('origin') || '');
+  const allowed = getAllowedOrigins();
   const h = new Headers({
     'Vary': 'Origin',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -35,7 +49,7 @@ function corsHeaders(req: Request): Headers {
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-store',
   });
-  // 若有設定 ALLOWED_ORIGINS，僅允許白名單來源；未設定時拒絕跨網域請求（最嚴格預設）
+  // 僅允許白名單來源（正規化為純 origin，避免路徑或尾斜線造成誤判）
   if (origin && allowed.includes(origin)) {
     h.set('Access-Control-Allow-Origin', origin);
   }
@@ -82,17 +96,25 @@ Deno.serve(async (req: Request) => {
   // 1) CORS preflight
   if (req.method === 'OPTIONS') {
     const h = corsHeaders(req);
-    return new Response(null, { status: h.has('Access-Control-Allow-Origin') ? 204 : 403, headers: h });
+    if (h.has('Access-Control-Allow-Origin')) {
+      return new Response(null, { status: 204, headers: h });
+    }
+    h.set('Content-Type', 'application/json; charset=utf-8');
+    return new Response(JSON.stringify({
+      error: 'Origin not allowed in ALLOWED_ORIGINS',
+      origin: normalizeOrigin(req.headers.get('origin') || ''),
+      configuredCount: getAllowedOrigins().length,
+    }), { status: 403, headers: h });
   }
   if (req.method !== 'POST') {
     return jsonResp(req, 405, { error: 'Method not allowed' });
   }
 
   // 2) Origin check (defense in depth)
-  const origin = (req.headers.get('origin') || '').replace(/\/+$/, '');
-  const allowedOrigins = getEnvList('ALLOWED_ORIGINS');
+  const origin = normalizeOrigin(req.headers.get('origin') || '');
+  const allowedOrigins = getAllowedOrigins();
   if (allowedOrigins.length > 0 && origin && !allowedOrigins.includes(origin)) {
-    return jsonResp(req, 403, { error: 'Origin not allowed' });
+    return jsonResp(req, 403, { error: 'Origin not allowed', origin });
   }
 
   // 3) Check required server secrets
