@@ -68,30 +68,28 @@ create table if not exists public.api_usage (
 alter table public.api_usage enable row level security;
 revoke all on table public.api_usage from public, anon, authenticated;
 
--- 原子性額度扣減函式（單一 CTE 避免併發繞過，且精準允許用到第 p_limit 次）
+-- 原子性額度扣減函式（單一 UPSERT：首筆寫入 1，既有列僅在 count < p_limit 時遞增，無 CTE 快照問題）
 create or replace function public.consume_ai_quota(p_user_id uuid, p_limit int default 120)
 returns table (allowed boolean, remaining int)
-language sql
+language plpgsql
 security definer
 set search_path = public
 as $$
-  with ins as (
-    insert into public.api_usage (user_id, day, count)
-    values (p_user_id, current_date, 0)
-    on conflict (user_id, day) do nothing
-  ),
-  upd as (
-    update public.api_usage
-    set count = count + 1
-    where user_id = p_user_id
-      and day = current_date
-      and count < p_limit
-    returning count
-  )
-  select
-    exists(select 1 from upd) as allowed,
-    coalesce((select greatest(0, p_limit - count) from upd), 0) as remaining;
-$$;
+declare
+  v_count int;
+begin
+  insert into public.api_usage (user_id, day, count)
+  values (p_user_id, current_date, 1)
+  on conflict (user_id, day) do update
+    set count = public.api_usage.count + 1
+    where public.api_usage.count < p_limit
+  returning count into v_count;
+
+  if not found then
+    return query select false, 0;
+  end if;
+  return query select true, greatest(0, p_limit - v_count);
+end $$;
 
 revoke all on function public.consume_ai_quota(uuid, int) from public, anon, authenticated;
 grant execute on function public.consume_ai_quota(uuid, int) to service_role;
