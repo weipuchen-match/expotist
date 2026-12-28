@@ -1148,7 +1148,7 @@ function renderSettings() {
     <div class="fold-body">
       <label class="task" style="padding-top:0;border-bottom:1px solid var(--line);margin-bottom:10px">
         <input id="s-useProxy" type="checkbox" ${settings.useProxy ? 'checked' : ''}>
-        <div class="grow"><div>${t('set.useProxyToggle')}</div><div class="small muted">SECURITY_SETUP.md</div></div>
+        <div class="grow"><div>${t('set.useProxyToggle')}</div></div>
       </label>
       <label class="task" style="padding-top:0;border-bottom:1px solid var(--line);margin-bottom:10px">
         <input id="s-useOcr" type="checkbox" ${settings.useOcr ? 'checked' : ''}>
@@ -1156,23 +1156,20 @@ function renderSettings() {
       </label>
       <label class="field"><span>${t('set.model')}</span>
         <div class="inline" style="margin-top:0">
-          <input id="s-model" list="model-list" value="${esc(settings.model)}">
+          <select id="s-model">
+            ${uniq([settings.model, 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash'].filter(Boolean)).map(m => `<option value="${esc(m)}" ${settings.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          </select>
           <button id="s-models" type="button" style="white-space:nowrap">${t('set.loadModels')}</button>
         </div>
-        <datalist id="model-list">
-          <option value="gemini-flash-latest"></option>
-          <option value="gemini-3.8-flash"></option>
-          <option value="gemini-3.5-flash-lite"></option>
-          <option value="gemini-3.5-flash"></option>
-        </datalist>
+        <span id="s-models-out" class="small muted"></span>
       </label>
       <label class="field"><span>${t('set.voiceLang')}</span><select id="s-lang">${[['zh-TW', '繁體中文（台灣）'], ['zh-CN', '普通话（简体）'], ['yue-Hant-HK', '粵語'], ['en-US', 'English'], ['ja-JP', '日本語'], ['ko-KR', '한국어']].map(([v, l]) => `<option value="${v}" ${settings.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <hr style="border:none;border-top:1px dashed var(--line);margin:12px 0">
+      ${!pOn ? `<hr style="border:none;border-top:1px dashed var(--line);margin:12px 0">
       <div class="small" style="font-weight:600;margin-bottom:4px">${t('set.localKeyTitle')}</div>
       <p class="small" style="color:var(--hot);margin:0 0 8px">${t('set.localKeyWarn')}</p>
       <label class="field"><span>Gemini API Key</span><input id="s-key" type="password" value="${esc(settings.apiKey)}" placeholder="AIza…" autocomplete="off"></label>
       <p class="muted small">${t('set.keyHint')}</p>
-      ${settings.apiKey ? `<button type="button" id="s-purge2" class="danger">${t('set.purgeKey')}</button>` : ''}
+      ${settings.apiKey ? `<button type="button" id="s-purge2" class="danger">${t('set.purgeKey')}</button>` : ''}` : ''}
     </div>
   </details>
   <details class="card fold" id="fold-data">
@@ -1213,7 +1210,7 @@ function renderSettings() {
     settings.uiLang = $('#s-uiLang').value;
     settings.useProxy = $('#s-useProxy').checked;
     settings.useOcr = $('#s-useOcr').checked;
-    settings.apiKey = $('#s-key').value.trim();
+    settings.apiKey = $('#s-key') ? $('#s-key').value.trim() : settings.apiKey;
     settings.model = $('#s-model').value.trim() || 'gemini-flash-latest';
     settings.lang = $('#s-lang').value;
     settings.myProfile = $('#s-profile').value;
@@ -1225,7 +1222,7 @@ function renderSettings() {
   $$('#s-uiLang,#s-useProxy,#s-useOcr,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
   $('#s-models').onclick = async () => {
     save();
-    const o = $('#s-test-out'); o.textContent = t('set.testing');
+    const o = $('#s-models-out') || $('#s-test-out'); o.textContent = t('set.testing');
     try {
       let ms = [];
       if (proxyActive()) {
@@ -1248,12 +1245,13 @@ function renderSettings() {
         ms = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')).filter(n => /gemini/i.test(n));
       }
       if (ms.length) {
-        $('#model-list').innerHTML = ms.map(n => `<option value="${esc(n)}"></option>`).join('');
-        const best = ms.find(n => /flash-latest/i.test(n)) || ms.find(n => /flash/i.test(n)) || ms[0];
-        if (!ms.includes(settings.model)) { $('#s-model').value = best; save(); }
+        const sel = $('#s-model');
+        const nextVal = ms.includes(settings.model) ? settings.model : (ms.find(n => /flash-latest/i.test(n)) || ms.find(n => /flash/i.test(n)) || ms[0]);
+        sel.innerHTML = ms.map(n => `<option value="${esc(n)}" ${n === nextVal ? 'selected' : ''}>${esc(n)}</option>`).join('');
+        if (nextVal !== settings.model) { sel.value = nextVal; save(); }
       }
       o.textContent = t('set.modelsLoaded', { n: ms.length });
-    } catch (e) { o.textContent = '❌ ' + e.message.slice(0, 120); }
+    } catch (e) { o.textContent = e.message.slice(0, 120); }
   };
   $('#s-test').onclick = async () => {
     save(); const o = $('#s-test-out'); o.textContent = t('set.testing');
@@ -1539,7 +1537,7 @@ async function loadDemo() {
   route();
   updateGate();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.3').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.4').catch(() => {});
 })();
 
 /* ---------- 登入閘門（僅在已設定雲端且未登入時鎖定介面） ---------- */
