@@ -106,6 +106,9 @@ const Sync = (() => {
     if (sb) await sb.auth.signOut();
     user = null; loggedFor = null; setStatus('signedout');
   }
+  function clearLocalState() {
+    ['dirty', 'media', 'lastPull', 'lastSync', 'user'].forEach(k => localStorage.removeItem(LS(k)));
+  }
 
   /* ---------- 標記變更 ---------- */
   function mark(kind, id, deleted = false) {
@@ -282,7 +285,7 @@ const Sync = (() => {
 
   return {
     init, consumeLink, shareLink, saveConfig, resetConfig, configured, cfg,
-    signIn, signInPw, signUpPw, verify, signOut, mark, markMedia, removeMedia, schedule, syncNow, download,
+    signIn, signInPw, signUpPw, verify, signOut, clearLocalState, mark, markMedia, removeMedia, schedule, syncNow, download,
     accessToken, fnUrl,
     on: f => listeners.add(f),
     state: () => ({ status, error: lastError, user, configured: configured(), lastSync: load('lastSync', null), pending: Object.keys(dirty()).length + pendingMedia().length }),
