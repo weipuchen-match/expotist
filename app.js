@@ -56,10 +56,16 @@ async function clearDemoData() {
 /* ---------- 設定與多語系 ---------- */
 const SETTINGS_KEY = 'expotist.settings';
 const settings = Object.assign(
-  { apiKey: '', model: 'gemini-flash-latest', event: '', uiLang: 'zh-TW', lang: 'zh-TW', myProfile: '' },
+  { apiKey: '', model: 'gemini-flash-latest', event: '', uiLang: 'zh-TW', lang: 'zh-TW', myProfile: '', useProxy: (window.EXPOTIST_CONFIG || {}).useProxy !== false },
   JSON.parse(localStorage.getItem(SETTINGS_KEY) || localStorage.getItem('cardlink.settings') || '{}'));
 if (settings.model === 'gemini-2.5-flash') settings.model = 'gemini-flash-latest';
+if (typeof settings.useProxy !== 'boolean') settings.useProxy = (window.EXPOTIST_CONFIG || {}).useProxy !== false;
 if (!I18N[settings.uiLang]) settings.uiLang = 'zh-TW';
+// 僅允許 http/https 連結，防止 javascript: 等惡意協定
+const safeUrl = u => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };
+const proxyActive = () => !!(settings.useProxy && Sync.state().configured && Sync.state().user);
+const aiReady = () => proxyActive() || !!settings.apiKey;
+let aiQuota = null;
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 const DEVICE_ID = localStorage.getItem('expotist.device') || (() => { const d = uid(); localStorage.setItem('expotist.device', d); return d; })();
 // 會跨裝置同步的偏好（我的背景、模型、目前展會）
@@ -210,22 +216,41 @@ function avatar(c, cls = 'avatar') {
   return `<div class="${cls} initials" style="background:hsl(${hue} 55% 42%)">${esc(ch)}</div>`;
 }
 
-/* ---------- Gemini API ---------- */
+/* ---------- Gemini API（優先走零金鑰安全代理，否則退回本機模式） ---------- */
 async function gemini(parts, json = true) {
-  if (!settings.apiKey) throw new Error(t('ai.noKey'));
   if (!navigator.onLine) throw new Error(t('ai.offline'));
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.model)}:generateContent`;
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.6 },
-    }),
-  });
-  if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  const d = await r.json();
-  const text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+  let text = '';
+  if (proxyActive()) {
+    const token = await Sync.accessToken();
+    if (!token) throw new Error(t('ai.noKey'));
+    const r = await fetch(Sync.fnUrl('gemini-proxy'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token,
+        'apikey': Sync.cfg().key,
+      },
+      body: JSON.stringify({ model: settings.model, parts, json }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d && d.quota) aiQuota = d.quota;
+    if (!r.ok) throw new Error(d.error ? `${d.error}${d.detail ? ': ' + d.detail : ''}` : `Proxy ${r.status}`);
+    text = String(d.text || '');
+  } else {
+    if (!settings.apiKey) throw new Error(t('ai.noKey'));
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(settings.model)}:generateContent`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.apiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.6 },
+      }),
+    });
+    if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    const d = await r.json();
+    text = (d.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
+  }
   if (!json) return text;
   try { return JSON.parse(text); }
   catch { const m = text.match(/\{[\s\S]*\}/); if (m) return JSON.parse(m[0]); throw new Error(t('ai.badJson')); }
@@ -262,7 +287,7 @@ My memo: ${(it.memo || '').trim() || '(no text memo)'}`;
 /* ---------- AI 處理佇列 ---------- */
 let busy = false;
 async function processQueue() {
-  if (busy || !settings.apiKey || !navigator.onLine) return;
+  if (busy || !aiReady() || !navigator.onLine) return;
   busy = true;
   try {
     for (;;) {
@@ -428,7 +453,7 @@ function renderCapture() {
   const savedBanner = lastC ? `<div class="saved-bar" id="saved-bar">
     <span>${t('cap.justSaved', { name: esc(displayName(lastC)) })}${lastC.status === 'processing' ? ' · ' + t('st.processing') : ''}</span>
     <a href="#contact/${lastC.id}">${t('cap.viewNow')}</a></div>` : '';
-  const quickManual = !settings.apiKey ? `<section class="card compact"><div class="grid2">
+  const quickManual = !aiReady() ? `<section class="card compact"><div class="grid2">
     <input id="c-qname" value="${esc(cap.name)}" placeholder="${esc(t('cap.quickName'))}">
     <input id="c-qcomp" value="${esc(cap.company)}" placeholder="${esc(t('cap.quickComp'))}">
   </div></section>` : '';
@@ -489,7 +514,7 @@ function updateCaptureStats() {
   const n = S.contacts.filter(c => c.interactions.some(i => localDate(i.at) === T)).length;
   const p = S.contacts.filter(c => c.status === 'pending' || c.status === 'processing').length;
   el.innerHTML = t('cap.statsToday', { n }) + (p ? t('cap.statsPending', { n: p }) : '') +
-    (settings.apiKey ? '' : ` · <a href="#settings">${t('cap.noKey')}</a>`);
+    (aiReady() ? '' : ` · <a href="#settings">${t('cap.noKey')}</a>`);
   const sb = $('#saved-bar');
   if (sb && cap.lastSavedId) {
     const lc = getC(cap.lastSavedId);
@@ -555,7 +580,7 @@ async function saveCapture() {
   for (const k of ['front', 'back']) if (cap[k]) cardImages.push(await putMedia(cap[k]));
   const c = normContact({
     name: cap.name.trim(), company: cap.company.trim(),
-    status: settings.apiKey || !cap.name.trim() ? 'pending' : 'done',
+    status: aiReady() || !cap.name.trim() ? 'pending' : 'done',
     origin: DEVICE_ID, warmth: cap.warmth, tags: [...cap.tags], cardImages,
     facePhoto: cap.face ? await putMedia(cap.face) : null,
     interactions: [{ at: now, event: settings.event, booth: cap.booth, memo: cap.memo.trim(), audioId: cap.audio ? await putMedia(cap.audio) : null }],
@@ -563,7 +588,7 @@ async function saveCapture() {
   await saveContact(c);
   Object.assign(cap, { front: null, back: null, face: null, audio: null, warmth: 'warm', memo: '', name: '', company: '', lastSavedId: c.id });
   cap.tags = new Set();
-  toast(settings.apiKey ? t('cap.savedAI') : t('cap.saved'));
+  toast(aiReady() ? t('cap.savedAI') : t('cap.saved'));
   renderCapture(); window.scrollTo(0, 0);
   processQueue();
 }
@@ -659,7 +684,7 @@ function renderContact(id) {
   const c = getC(id);
   if (!c) { location.hash = '#contacts'; return; }
   const tasks = S.tasks.filter(tk => tk.contactId === id).sort(byDue);
-  const web = c.website ? (/^https?:/i.test(c.website) ? c.website : 'https://' + c.website) : '';
+  const web = c.website ? safeUrl(/^https?:/i.test(c.website) ? c.website : 'https://' + c.website) : '';
   const info = [
     [ic('phone'), c.phones.map(p => `<a href="tel:${esc(p.replace(/[^\d+]/g, ''))}">${esc(p)}</a>`).join('<br>')],
     [ic('mail'), c.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join('<br>')],
@@ -677,7 +702,7 @@ function renderContact(id) {
   </section>
   ${c.status === 'error' ? `<div class="alert">${t('d.aiErr')}${esc(c.error)}</div>` : ''}
   ${c.status === 'processing' ? `<div class="alert info">${t('d.aiRunning')}</div>` : ''}
-  ${c.status === 'pending' ? `<div class="alert info">${t('d.waiting')}${settings.apiKey ? '' : t('d.waitingNoKey')}</div>` : ''}
+  ${c.status === 'pending' ? `<div class="alert info">${t('d.waiting')}${aiReady() ? '' : t('d.waitingNoKey')}</div>` : ''}
   ${c.memoryHook ? `<div class="hook big">${esc(c.memoryHook)}</div>` : ''}
   <div class="actions">
     <button data-act="email">${ic('mail')} ${t('act.email')}</button>
@@ -708,7 +733,7 @@ function renderContact(id) {
     edit: () => editContact(c),
     email: () => followupModal(c),
     note: () => noteModal(c),
-    ai: () => { if (!settings.apiKey) return toast(t('d.needKey')); processContact(id, true); },
+    ai: () => { if (!aiReady()) return toast(t('d.needKey')); processContact(id, true); },
     vcf: () => vcard(c),
     merge: () => mergeContactModal(c),
     del: async () => { if (confirm(t('d.delConfirm', { name: displayName(c) }))) { await deleteContact(id); location.hash = '#contacts'; } },
@@ -813,11 +838,11 @@ function noteModal(c) {
     <p class="muted small">${t('note.desc')}</p>
     <label class="field"><span>${t('note.event')}</span><input id="n-ev" value="${esc(settings.event)}" placeholder="${esc(t('note.eventPh'))}"></label>
     <label class="field"><span>${t('note.memo')}</span><textarea id="n-memo" rows="6" placeholder="${esc(t('note.memoPh'))}"></textarea></label>
-    <button id="n-save" class="primary big">${settings.apiKey ? t('note.saveAI') : t('note.save')}</button>`);
+    <button id="n-save" class="primary big">${aiReady() ? t('note.saveAI') : t('note.save')}</button>`);
   $('#n-save', m).onclick = async () => {
     const memo = $('#n-memo', m).value.trim(); if (!memo) return toast(t('note.empty'));
     c.interactions.push(normContact({ interactions: [{ at: new Date().toISOString(), event: $('#n-ev', m).value.trim(), memo }] }).interactions[0]);
-    if (settings.apiKey) { c.status = 'pending'; c.origin = DEVICE_ID; }
+    if (aiReady()) { c.status = 'pending'; c.origin = DEVICE_ID; }
     await saveContact(c); closeModal(); route(); processQueue();
   };
 }
@@ -1055,7 +1080,7 @@ Reply in ${dict()._aiLang}. Output only the message.` }], false)).trim();
  * 視圖 5：設定 & 資料
  * ========================================================= */
 function renderSettings() {
-  const ss = Sync.state(), aiOn = !!settings.apiKey, gxOn = !!GExport.clientId(), demoN = S.contacts.filter(isDemoContact).length;
+  const ss = Sync.state(), pOn = proxyActive(), aiOn = aiReady(), gxOn = !!GExport.clientId(), demoN = S.contacts.filter(isDemoContact).length;
   const syncBadge = ss.status === 'error' ? t('st.error') : ss.user ? t('set.stOn') : ss.configured ? t('set.stWait') : t('set.stOff');
   $('#view').innerHTML = `
   <section class="card"><h3>${t('set.overview')}</h3>
@@ -1067,8 +1092,8 @@ function renderSettings() {
   </section>
   <section class="card" id="sec-basic"><h3>${t('set.basic')}</h3>
     <label class="field"><span>${t('set.uiLang')}</span><select id="s-uiLang">${Object.entries(LANGS).map(([k, lbl]) => `<option value="${k}" ${settings.uiLang === k ? 'selected' : ''}>${lbl}</option>`).join('')}</select></label>
-    <label class="field"><span>Gemini API Key</span><input id="s-key" type="password" value="${esc(settings.apiKey)}" placeholder="AIza…" autocomplete="off"></label>
-    <p class="muted small">${t('set.keyHint')}</p>
+    ${pOn ? `<div class="alert info"><b>${t('set.proxyOn')}</b><br>${t('set.proxyDesc')}${aiQuota ? `<br><span class="small">${t('set.proxyQuota', { r: aiQuota.remaining, l: aiQuota.limit })}</span>` : ''}</div>` : ''}
+    ${pOn && settings.apiKey ? `<div class="alert">${t('set.legacyWarn')}<div class="actions" style="margin:8px 0 0"><button type="button" id="s-purge" class="danger">${t('set.purgeKey')}</button></div></div>` : ''}
     <div class="actions"><button id="s-test">${t('set.test')}</button> <span id="s-test-out" class="small muted"></span></div>
     <label class="field"><span>${t('set.profile')}</span><textarea id="s-profile" rows="3" placeholder="${esc(t('set.profilePh'))}">${esc(settings.myProfile)}</textarea></label>
   </section>
@@ -1080,9 +1105,13 @@ function renderSettings() {
     <summary>${t('gx.title')} <span class="badge">${gxOn ? t('set.stOn') : t('set.stOff')}</span></summary>
     <div class="fold-body" id="gx-card">${gexportCardHTML()}</div>
   </details>
-  <details class="card fold" id="fold-ai">
+  <details class="card fold" id="fold-ai" ${!pOn && !settings.apiKey ? 'open' : ''}>
     <summary>${t('set.advAI')}</summary>
     <div class="fold-body">
+      <label class="task" style="padding-top:0;border-bottom:1px solid var(--line);margin-bottom:10px">
+        <input id="s-useProxy" type="checkbox" ${settings.useProxy ? 'checked' : ''}>
+        <div class="grow"><div>${t('set.useProxyToggle')}</div><div class="small muted">SECURITY_SETUP.md</div></div>
+      </label>
       <label class="field"><span>${t('set.model')}</span>
         <div class="inline" style="margin-top:0">
           <input id="s-model" list="model-list" value="${esc(settings.model)}">
@@ -1096,6 +1125,12 @@ function renderSettings() {
         </datalist>
       </label>
       <label class="field"><span>${t('set.voiceLang')}</span><select id="s-lang">${[['zh-TW', '繁體中文（台灣）'], ['zh-CN', '普通话（简体）'], ['yue-Hant-HK', '粵語'], ['en-US', 'English'], ['ja-JP', '日本語'], ['ko-KR', '한국어']].map(([v, l]) => `<option value="${v}" ${settings.lang === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <hr style="border:none;border-top:1px dashed var(--line);margin:12px 0">
+      <div class="small" style="font-weight:600;margin-bottom:4px">${t('set.localKeyTitle')}</div>
+      <p class="small" style="color:var(--hot);margin:0 0 8px">${t('set.localKeyWarn')}</p>
+      <label class="field"><span>Gemini API Key</span><input id="s-key" type="password" value="${esc(settings.apiKey)}" placeholder="AIza…" autocomplete="off"></label>
+      <p class="muted small">${t('set.keyHint')}</p>
+      ${settings.apiKey ? `<button type="button" id="s-purge2" class="danger">${t('set.purgeKey')}</button>` : ''}
     </div>
   </details>
   <details class="card fold" id="fold-data">
@@ -1122,9 +1157,19 @@ function renderSettings() {
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
+  const purgeKey = () => {
+    settings.apiKey = '';
+    saveSettings();
+    toast(t('set.purgedKey'), 4500);
+    renderSettings();
+  };
+  if ($('#s-purge')) $('#s-purge').onclick = purgeKey;
+  if ($('#s-purge2')) $('#s-purge2').onclick = purgeKey;
+
   const save = () => {
-    const prevLang = settings.uiLang, prevProfile = settings.myProfile, prevModel = settings.model;
+    const prevLang = settings.uiLang, prevProfile = settings.myProfile, prevModel = settings.model, prevProxy = settings.useProxy;
     settings.uiLang = $('#s-uiLang').value;
+    settings.useProxy = $('#s-useProxy').checked;
     settings.apiKey = $('#s-key').value.trim();
     settings.model = $('#s-model').value.trim() || 'gemini-flash-latest';
     settings.lang = $('#s-lang').value;
@@ -1132,18 +1177,32 @@ function renderSettings() {
     if (settings.uiLang !== prevLang) settings.lang = dict()._voice;
     if (settings.myProfile !== prevProfile || settings.model !== prevModel) savePrefs(); else saveSettings();
     applyLang(); updateTop();
-    if (settings.uiLang !== prevLang) renderSettings();
+    if (settings.uiLang !== prevLang || settings.useProxy !== prevProxy) renderSettings();
   };
-  $$('#s-uiLang,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
+  $$('#s-uiLang,#s-useProxy,#s-key,#s-model,#s-lang,#s-profile').forEach(el => el.onchange = () => { save(); toast(t('set.saved')); processQueue(); });
   $('#s-models').onclick = async () => {
     save();
-    if (!settings.apiKey) return toast(t('ai.noKey'));
     const o = $('#s-test-out'); o.textContent = t('set.testing');
     try {
-      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', { headers: { 'x-goog-api-key': settings.apiKey } });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      const ms = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')).filter(n => /gemini/i.test(n));
+      let ms = [];
+      if (proxyActive()) {
+        const token = await Sync.accessToken();
+        if (!token) throw new Error(t('ai.noKey'));
+        const r = await fetch(Sync.fnUrl('gemini-proxy'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token, 'apikey': Sync.cfg().key },
+          body: JSON.stringify({ action: 'models' }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        ms = Array.isArray(d.models) ? d.models : [];
+      } else {
+        if (!settings.apiKey) throw new Error(t('ai.noKey'));
+        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', { headers: { 'x-goog-api-key': settings.apiKey } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        ms = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')).filter(n => /gemini/i.test(n));
+      }
       if (ms.length) {
         $('#model-list').innerHTML = ms.map(n => `<option value="${esc(n)}"></option>`).join('');
         const best = ms.find(n => /flash-latest/i.test(n)) || ms.find(n => /flash/i.test(n)) || ms[0];
@@ -1189,9 +1248,9 @@ function gexportCardHTML() {
       <button id="gx-drive">${t('gx.btnDrive')}</button>
     </div>
     <p id="gx-status" class="small muted">${settings.gexportAt ? esc(t('gx.last', { t: fmtDate(settings.gexportAt) })) : ''}</p>
-    ${(settings.googleSheetUrl || settings.gdriveFolderUrl) ? `<div class="actions">
-      ${settings.googleSheetUrl ? `<a class="btn" href="${esc(settings.googleSheetUrl)}" target="_blank" rel="noopener">${t('gx.openSheet')}</a>` : ''}
-      ${settings.gdriveFolderUrl ? `<a class="btn" href="${esc(settings.gdriveFolderUrl)}" target="_blank" rel="noopener">${t('gx.openDrive')}</a>` : ''}
+    ${(safeUrl(settings.googleSheetUrl) || safeUrl(settings.gdriveFolderUrl)) ? `<div class="actions">
+      ${safeUrl(settings.googleSheetUrl) ? `<a class="btn" href="${esc(safeUrl(settings.googleSheetUrl))}" target="_blank" rel="noopener noreferrer">${t('gx.openSheet')}</a>` : ''}
+      ${safeUrl(settings.gdriveFolderUrl) ? `<a class="btn" href="${esc(safeUrl(settings.gdriveFolderUrl))}" target="_blank" rel="noopener noreferrer">${t('gx.openDrive')}</a>` : ''}
     </div>` : ''}
     ${!cid ? `<p class="muted small">${t('gx.guide')}</p>` : ''}`;
 }
@@ -1421,7 +1480,7 @@ async function loadDemo() {
   };
   route();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=6.4').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.0').catch(() => {});
 })();
 
 /* ---------- 展會管理彈窗（切換 / 新增 / 批次重新命名） ---------- */

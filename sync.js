@@ -270,9 +270,20 @@ const Sync = (() => {
     return p;
   }
 
+  async function accessToken() {
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    return data?.session?.access_token || null;
+  }
+  function fnUrl(name) {
+    const c = cfg();
+    return c.url ? `${c.url}/functions/v1/${encodeURIComponent(name)}` : '';
+  }
+
   return {
     init, consumeLink, shareLink, saveConfig, resetConfig, configured, cfg,
     signIn, signInPw, signUpPw, verify, signOut, mark, markMedia, removeMedia, schedule, syncNow, download,
+    accessToken, fnUrl,
     on: f => listeners.add(f),
     state: () => ({ status, error: lastError, user, configured: configured(), lastSync: load('lastSync', null), pending: Object.keys(dirty()).length + pendingMedia().length }),
   };
