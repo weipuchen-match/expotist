@@ -1537,7 +1537,7 @@ async function loadDemo() {
   route();
   updateGate();
   processQueue();
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.4').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js?v=7.5').catch(() => {});
 })();
 
 /* ---------- 登入閘門（僅在已設定雲端且未登入時鎖定介面） ---------- */

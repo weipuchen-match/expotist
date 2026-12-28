@@ -164,20 +164,27 @@ const GExport = (() => {
   }
   async function exportSheets(links, progress) {
     progress(t('gx.writingSheet'));
-    const tabs = [t('gx.tabContacts'), t('gx.tabIx'), t('gx.tabTasks')];
+    // 跨語言別名對應：無論切換繁中 / 英文 / 簡中，永遠重用原本那 3 個分頁，不重複新增
+    const tabGroups = [
+      { key: 'gx.tabContacts', aliases: ['聯絡人', 'Contacts', '联系人'] },
+      { key: 'gx.tabIx', aliases: ['交流紀錄', 'Interactions', '交流记录'] },
+      { key: 'gx.tabTasks', aliases: ['待辦事項', 'Tasks', '待办事项'] },
+    ];
+    const desired = tabGroups.map(g => t(g.key));
     const F = 'fields=spreadsheetId,spreadsheetUrl,sheets.properties';
     let meta = null;
     if (settings.googleSheetId) { try { meta = await api(`${SHEETS}/${settings.googleSheetId}?${F}`); } catch (e) { if (/expired|過期|过期/i.test(e.message)) throw e; meta = null; } }
     if (!meta) {
-      meta = await api(`${SHEETS}?${F}`, { method: 'POST', body: JSON.stringify({ properties: { title: t('gx.sheetTitle') }, sheets: tabs.map(title => ({ properties: { title, gridProperties: { frozenRowCount: 1 } } })) }) });
+      meta = await api(`${SHEETS}?${F}`, { method: 'POST', body: JSON.stringify({ properties: { title: t('gx.sheetTitle') }, sheets: desired.map(title => ({ properties: { title, gridProperties: { frozenRowCount: 1 } } })) }) });
       settings.googleSheetId = meta.spreadsheetId;
     }
-    const have = new Set(meta.sheets.map(s => s.properties.title));
-    const missing = tabs.filter(x => !have.has(x));
+    const resolveTab = g => meta.sheets.find(s => g.aliases.includes(s.properties.title));
+    const missing = tabGroups.filter(g => !resolveTab(g)).map(g => t(g.key));
     if (missing.length) {
       await api(`${SHEETS}/${meta.spreadsheetId}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests: missing.map(title => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 1 } } } })) }) });
       meta = await api(`${SHEETS}/${meta.spreadsheetId}?${F}`);
     }
+    const tabs = tabGroups.map(g => resolveTab(g).properties.title);
     const id = meta.spreadsheetId;
     const data = [contactRows(links), ixRows(), taskRows()];
     const rng = tab => `'${tab.replace(/'/g, "''")}'`;
